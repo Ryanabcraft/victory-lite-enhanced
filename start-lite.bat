@@ -144,7 +144,12 @@ if not defined VICTORY_MENU_PLAY set "VICTORY_MENU_PLAY=%REPO%start-lite.bat"
 if not defined VICTORY_MENU_ARGS set "VICTORY_MENU_ARGS="
 
 if exist "%SL%\sl.interposer.dll" set "VICTORY_STREAMLINE_DIR=%SL%"
-rem Os DLLs da AMD sao encontrados sozinhos em %%LOCALAPPDATA%%\victory\amd-fidelityfx
+rem O FSR 3 so liga se este caminho existir e os DLLs estiverem la.
+if exist "%FX%\amd_fidelityfx_loader_dx12.dll" (
+  set "VICTORY_FIDELITYFX_DIR=%FX%"
+) else (
+  echo [AVISO] DLLs da AMD ausentes - FSR 3 vai ficar desligado.
+)
 
 rem Cache e saves separados de outros builds
 set "VICTORY_CACHE_DIR=%LOCALAPPDATA%\victory-lite\cache"
