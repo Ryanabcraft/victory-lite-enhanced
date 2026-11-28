@@ -42,10 +42,12 @@ if not defined GAME if exist "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_s
 if not defined GAME if exist "C:\GTA6\game_scarlett_master.exe" set "GAME=C:\GTA6\game_scarlett_master.exe"
 if not defined GAME if exist "%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe" set "GAME=%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe"
 
-rem Segundo: um arquivo game-path.txt salvo na ultima vez.
+rem Segundo: um arquivo game-path.txt salvo na ultima vez (so se o arquivo existir).
 if not defined GAME if exist "%REPO%game-path.txt" (
-  set /p GAME=<"%REPO%game-path.txt"
-  set "GAME=!GAME:"=!"
+  set "SAVED="
+  set /p SAVED=<"%REPO%game-path.txt"
+  set "SAVED=!SAVED:"=!"
+  if exist "!SAVED!" set "GAME=!SAVED!"
 )
 rem Terceiro: se ainda nao achou, abre a janela do Windows pra escolher.
 if not defined GAME (
