@@ -76,20 +76,43 @@ if exist "%TITLE%\storage" xcopy "%TITLE%\storage\*" "%BACKUP%\storage\" /E /I /
 if exist "%TITLE%\saves" xcopy "%TITLE%\saves\*" "%BACKUP%\saves\" /E /I /Y /Q >nul 2>&1
 echo Backup: %BACKUP%
 
-rem ---- 5. Instala ------------------------------------------------------------
+rem ---- 5. Confere o ZIP antes de instalar ------------------------------------
+tar -tf "%ZIP%" > "%TEMP%\victory-save-list.txt" 2>nul
+findstr /i "saves/" "%TEMP%\victory-save-list.txt" >nul
+if errorlevel 1 (
+  echo [ERRO] O ZIP nao tem a pasta "saves".
+  echo.
+  echo So com "storage" o jogo nao reconhece o save.
+  echo O ZIP tem que ter as duas pastas: saves\ e storage\
+  echo.
+  echo Peça pra quem mandou zipar as duas pastas juntas, de:
+  echo   %%LOCALAPPDATA%%\victory-lite\data\7952987A
+  echo.
+  pause
+  exit /b 2
+)
+findstr /i "storage/" "%TEMP%\victory-save-list.txt" >nul
+if errorlevel 1 (
+  echo [ERRO] O ZIP nao tem a pasta "storage".
+  pause
+  exit /b 2
+)
+del "%TEMP%\victory-save-list.txt" >nul 2>nul
+
+rem ---- 6. Instala ------------------------------------------------------------
 tar -xf "%ZIP%" -C "%TITLE%"
 if errorlevel 1 (
   echo [ERRO] Falha ao extrair o ZIP.
   pause
   exit /b 2
 )
-if not exist "%TITLE%\storage" (
-  echo [ERRO] O ZIP nao continha a pasta storage.
+if not exist "%TITLE%\saves" (
+  echo [ERRO] A instalacao nao criou a pasta saves.
   pause
   exit /b 2
 )
 echo.
-echo Save instalado em: %TITLE%\storage
+echo Save instalado em: %TITLE%
 echo Abra o jogo e use Continuar / Load Game.
 echo.
 pause

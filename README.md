@@ -176,7 +176,7 @@ C:\Users\<seu usuario>\AppData\Local\victory\logs
 
 ## 7. Instalar um savegame
 
-O ZIP **`savegame.zip`** já vem junto com este repositório. Ele contém um save da cidade.
+O ZIP **`savegame.zip`** já vem junto com este repositório. Um save completo precisa conter **as duas pastas** `saves\` e `storage\`. Se o ZIP tiver só `storage\`, o jogo não reconhece o save e o instalador avisa.
 
 1. Dê duplo clique em **`savegame-city.bat`**.
 2. Ele pega o `savegame.zip` que está ao lado dele, acha a pasta de dados do jogo neste PC, faz backup do save atual na Área de Trabalho e instala o novo.
