@@ -33,17 +33,36 @@ if not defined GAME if exist "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_s
 if not defined GAME if exist "C:\GTA6\game_scarlett_master.exe" set "GAME=C:\GTA6\game_scarlett_master.exe"
 if not defined GAME if exist "%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe" set "GAME=%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe"
 
-rem Ultimo recurso: um arquivo game-path.txt ao lado deste bat, com o caminho.
+rem Segundo: um arquivo game-path.txt salvo na ultima vez.
 if not defined GAME if exist "%REPO%game-path.txt" (
   set /p GAME=<"%REPO%game-path.txt"
   set "GAME=!GAME:"=!"
 )
+rem Terceiro: se ainda nao achou, abre a janela do Windows pra escolher.
 if not defined GAME (
-  echo [ERRO] Nao achei o jogo.
+  echo Nao achei o jogo. Abrindo a janela de selecao ...
+  echo Selecione o arquivo game_scarlett_master.exe
   echo.
-  echo Crie um arquivo chamado game-path.txt nesta pasta e escreva dentro dele
-  echo so o caminho do arquivo game_scarlett_master.exe. Exemplo:
-  echo   D:\MeusJogos\GTA6\game_scarlett_master.exe
+  powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Selecione game_scarlett_master.exe'; $d.Filter = 'game_scarlett_master.exe|game_scarlett_master.exe|Todos os arquivos|*.*'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileName }" > "%TEMP%\victory-game-path.txt" 2>nul
+  if exist "%TEMP%\victory-game-path.txt" (
+    set /p GAME=<"%TEMP%\victory-game-path.txt"
+    del "%TEMP%\victory-game-path.txt" >nul 2>nul
+    set "GAME=!GAME:"=!"
+  )
+)
+rem Salva o caminho escolhido pra nao precisar perguntar de novo.
+if defined GAME if exist "%GAME%" (
+  > "%REPO%game-path.txt" echo %GAME%
+)
+if not defined GAME (
+  echo [ERRO] Nao achei o jogo e nada foi selecionado.
+  echo.
+  pause
+  exit /b 2
+)
+if not exist "%GAME%" (
+  echo [ERRO] O arquivo selecionado nao existe:
+  echo   %GAME%
   echo.
   pause
   exit /b 2
