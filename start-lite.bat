@@ -31,7 +31,8 @@ set "VICTORY_DATA_DIR=%LOCALAPPDATA%\victory-lite\data"
 
 rem Files already downloaded by the other fork (NVIDIA DLSS / AMD FSR 3).
 set "VICTORY_STREAMLINE_DIR=%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64"
-set "VICTORY_FIDELITYFX_DIR=D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\fidelityfx"
+rem The AMD DLLs are found automatically in %LOCALAPPDATA%\victory\amd-fidelityfx
+rem (run scripts\get-amd-fsr.ps1 once). Do not hardcode a machine-specific path.
 
 rem Submission and copy machinery (the tested upstream set).
 set "VICTORY_THIN=1"
