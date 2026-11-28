@@ -174,7 +174,26 @@ C:\Users\<seu usuario>\AppData\Local\victory\logs
 
 ---
 
-## 7. Créditos e licença
+## 7. Instalar um savegame
+
+Se você receber um ZIP com uma pasta `storage\` dentro (um save da cidade, por exemplo):
+
+1. Coloque o ZIP em **Downloads** ou ao lado do `start.bat`.
+2. Dê duplo clique em **`savegame-city.bat`**.
+3. Ele acha o ZIP, acha a pasta de dados do jogo neste PC, faz backup do save atual na Área de Trabalho e instala o novo.
+4. Abra o jogo e use **Continuar / Load Game**.
+
+Para conferir sem instalar nada:
+
+```
+savegame-city.bat -check
+```
+
+O save em si não está neste repositório. Cada pessoa precisa ter o ZIP dela.
+
+---
+
+## 8. Créditos e licença
 
 Este código é baseado em VIctory e VIctory-NVIDIA, com contribuições da comunidade. Todos os créditos dos autores originais são mantidos.
 
