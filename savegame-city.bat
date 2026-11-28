@@ -10,7 +10,9 @@ echo.
 
 rem ---- 1. Acha o ZIP ---------------------------------------------------------
 set "ZIP="
-if exist "%USERPROFILE%\Downloads\save cidade.zip" set "ZIP=%USERPROFILE%\Downloads\save cidade.zip"
+if exist "%~dp0savegame.zip" set "ZIP=%~dp0savegame.zip"
+if not defined ZIP if exist "%USERPROFILE%\Downloads\savegame.zip" set "ZIP=%USERPROFILE%\Downloads\savegame.zip"
+if not defined ZIP if exist "%USERPROFILE%\Downloads\save cidade.zip" set "ZIP=%USERPROFILE%\Downloads\save cidade.zip"
 if not defined ZIP if exist "%~dp0save cidade.zip" set "ZIP=%~dp0save cidade.zip"
 if not defined ZIP if exist "%USERPROFILE%\Desktop\save cidade.zip" set "ZIP=%USERPROFILE%\Desktop\save cidade.zip"
 if not defined ZIP if exist "%USERPROFILE%\Downloads\cidade.zip" set "ZIP=%USERPROFILE%\Downloads\cidade.zip"

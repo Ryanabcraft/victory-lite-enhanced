@@ -85,3 +85,6 @@ Thumbs.db
 
 # Caminho do jogo escolhido pelo usuario (maquina especifica)
 /game-path.txt
+
+# Savegame da cidade, distribuido com o instalador
+!savegame.zip
