@@ -66,15 +66,25 @@ rem ---- 4. Faz backup do que existe -------------------------------------------
 set "STAMP=%DATE:~-4%%DATE:~3,2%%DATE:~0,2%-%TIME:~0,2%%TIME:~3,2%%TIME:~6,2%"
 set "STAMP=!STAMP: =0!"
 set "BACKUP=%USERPROFILE%\Desktop\save-backup-!STAMP!"
-New-Item -ItemType Directory -Force "%BACKUP%" | Out-Null
+mkdir "%BACKUP%" >nul 2>&1
+if errorlevel 1 (
+  echo [ERRO] Nao consegui criar a pasta de backup.
+  pause
+  exit /b 2
+)
 if exist "%TITLE%\storage" xcopy "%TITLE%\storage\*" "%BACKUP%\storage\" /E /I /Y /Q >nul 2>&1
 if exist "%TITLE%\saves" xcopy "%TITLE%\saves\*" "%BACKUP%\saves\" /E /I /Y /Q >nul 2>&1
 echo Backup: %BACKUP%
 
 rem ---- 5. Instala ------------------------------------------------------------
-powershell -NoProfile -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%TITLE%' -Force"
+tar -xf "%ZIP%" -C "%TITLE%"
 if errorlevel 1 (
   echo [ERRO] Falha ao extrair o ZIP.
+  pause
+  exit /b 2
+)
+if not exist "%TITLE%\storage" (
+  echo [ERRO] O ZIP nao continha a pasta storage.
   pause
   exit /b 2
 )
