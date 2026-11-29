@@ -173,7 +173,7 @@ a { color: inherit; text-decoration: inherit; }
   z-index: 2;
   width: 100%;
   max-width: 1100px;
-  margin: clamp(2.5rem, 8svh, 5rem) auto 0;
+  margin: clamp(2.5rem, 8svh, 5rem) auto -260px;
   padding: 0 16px;
 }
 .hero-window {
@@ -370,7 +370,7 @@ main { padding-top: clamp(2.5rem, 6vw, 5rem); }
   .window-side { display: none; }
   .window-inner { min-height: 300px; }
   .window-main { font-size: 11px; }
-  .preview { margin-top: 2.5rem; }
+  .preview { margin: 2.5rem auto -120px; }
   .live { grid-template-columns: 1fr; padding-top: 0; padding-bottom: 0; }
   .live .stat { display: flex; align-items: baseline; justify-content: space-between; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
   .live .stat + .stat { padding-left: 0; border-left: 0; }
