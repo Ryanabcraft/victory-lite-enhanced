@@ -68,6 +68,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         bad.len(),
         all.len()
     );
+    println!("Compiling pipelines into the NVIDIA driver cache; the game starts when this finishes (first run ~8 min).");
     let chunks: Vec<&[usize]> = all.chunks(AT_ONCE).collect();
     let next = AtomicUsize::new(0);
     let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
@@ -89,8 +90,14 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
                             state.0.push(ms);
                             state.1 += usize::from(!there);
                             let count = state.0.len();
-                            if count % 1000 == 0 {
-                                println!("{count} of {}, {:.0} s", all.len(), began.elapsed().as_secs_f64());
+                            let total = all.len();
+                            if count > 0 && count % 200 == 0 && total > 0 {
+                                let elapsed = began.elapsed().as_secs_f64();
+                                let filled = (count * 20 / total).min(20);
+                                let bar = format!("{}{}", "#".repeat(filled), ".".repeat(20 - filled));
+                                let pct = (count as f64 / total as f64 * 100.0).round() as usize;
+                                let left = (elapsed / count as f64 * (total - count) as f64).round() as usize;
+                                println!("[{bar}]  {pct:>2}%  {count}/{total}  {elapsed:.0} s elapsed  ~{left} s left");
                             }
                             drop(state);
                             let _ = writeln!(lock(&done_out), "{fingerprint} {}", keys[n]);
