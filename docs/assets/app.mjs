@@ -32,6 +32,12 @@ async function api(path, accept = 'application/vnd.github+json') {
   return accept === 'application/vnd.github.raw' ? response.text() : response.json();
 }
 
+async function fetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
 function commitCard(commit) {
   const card = document.createElement('article');
   card.className = 'card commit';
@@ -75,11 +81,60 @@ async function refreshInstalar() {
     : '<p>Seção de instalação não encontrada no README.</p>';
 }
 
+async function refreshDocumentacao() {
+  const [items, list, body] = await Promise.all([
+    api('/contents/docs'),
+    one('[data-live="docs-list"]'),
+    one('[data-live="doc-body"]'),
+  ]);
+  if (!list || !body) return;
+
+  const files = items.filter((item) => item.type === 'file' && item.name.toLowerCase().endsWith('.md'));
+  list.replaceChildren();
+  if (files.length === 0) {
+    body.textContent = 'Nenhum documento Markdown encontrado.';
+    return;
+  }
+
+  const buttons = files.map((file) => {
+    const wrapper = document.createElement('span');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = file.name;
+
+    const link = document.createElement('a');
+    link.href = file.html_url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = '↗';
+    link.setAttribute('aria-label', `Abrir ${file.name} no repositório`);
+
+    button.addEventListener('click', async () => {
+      try {
+        body.innerHTML = markdownToHtml(await fetchText(file.download_url));
+        buttons.forEach((other) => other.removeAttribute('aria-current'));
+        button.setAttribute('aria-current', 'true');
+        showStatus();
+      } catch (error) {
+        showStatus(statusMessage(error));
+      }
+    });
+
+    wrapper.append(button, link);
+    list.append(wrapper);
+    return button;
+  });
+
+  buttons[0].setAttribute('aria-current', 'true');
+  body.innerHTML = markdownToHtml(await fetchText(files[0].download_url));
+}
+
 export async function refresh() {
   try {
     const page = document.body.dataset.page;
     if (page === 'home') await refreshHome();
     else if (page === 'instalar') await refreshInstalar();
+    else if (page === 'documentacao') await refreshDocumentacao();
     showStatus();
     markUpdated();
   } catch (error) {
