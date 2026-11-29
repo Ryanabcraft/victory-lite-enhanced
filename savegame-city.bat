@@ -114,6 +114,19 @@ if errorlevel 1 (
 )
 del "%TEMP%\victory-save-list.txt" >nul 2>nul
 
+rem Tambem deixa o ZIP na pasta Saves do jogo, para o F1 IMPORT SAVE achar.
+if defined VICTORY_GAME_DIR (
+  if exist "%VICTORY_GAME_DIR%" (
+    mkdir "%VICTORY_GAME_DIR%\Saves" >nul 2>&1
+    copy /Y "%ZIP%" "%VICTORY_GAME_DIR%\Saves\savegame.zip" >nul 2>&1
+  )
+) else (
+  if exist "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK" (
+    mkdir "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\Saves" >nul 2>&1
+    copy /Y "%ZIP%" "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\Saves\savegame.zip" >nul 2>&1
+  )
+)
+
 echo.
 echo Save instalado.
 echo Abra o jogo e use Continuar / Load Game.
