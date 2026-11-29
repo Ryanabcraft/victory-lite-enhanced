@@ -1,8 +1,8 @@
 //! The F1 settings menu. F1 shows and hides it while our window has the
 //! focus; Up/Down pick a setting, Left/Right change it, Enter runs the line
-//! picked (save, save and restart, reset, close), Esc closes. While it is
-//! shown the title sees no keyboard (`crate::SETTINGS_MENU_OPEN`, read by the
-//! input module); a pad still works.
+//! picked (save, save and restart, reset, export or import a save, close), Esc
+//! closes. While it is shown the title sees no keyboard
+//! (`crate::SETTINGS_MENU_OPEN`, read by the input module); a pad still works.
 //!
 //! The settings are read once at start, so a change is saved to the file
 //! `VICTORY_MENU_FILE` names (`scripts\play-foxhound.ps1` sets it to
@@ -35,11 +35,50 @@ const GLYPH: (u32, u32) = (5, 7);
 const CELL: (u32, u32) = (6, 9);
 const COLUMNS: u32 = 60;
 /// Lines of the box: a title, a help line, a blank, the settings shown, a
-/// blank and a note.
+/// blank, what the line picked does, a note and the repository's link.
 const ROWS: usize = 20;
-const LINES: u32 = ROWS as u32 + 5;
+const LINES: u32 = ROWS as u32 + 9;
+/// The actions that export and import the game's save (`crate::save_share`), and what is said
+/// of them while they are picked.
+const EXPORT: usize = 3;
+const IMPORT: usize = 4;
+const ABOUT_EXPORT: [&str; 3] = [
+    "MAKES A ZIP OF YOUR SAVE IN SAVES, IN THE FOLDER OF",
+    "GAME_SCARLETT_MASTER.EXE. SEND THAT ZIP TO SHARE IT.",
+    "YOUR SAVE STAYS AS IT IS. GAME SETTINGS ARE LEFT OUT.",
+];
+const ABOUT_IMPORT: [&str; 3] = [
+    "PUT A SAVE ZIP INTO SAVES, IN THE FOLDER OF",
+    "GAME_SCARLETT_MASTER.EXE, THEN PRESS ENTER HERE AND",
+    "PICK IT FROM THE LIST. YOUR GAME SETTINGS ARE KEPT.",
+];
+/// The list IMPORT SAVE opens: the saves in `Saves`, then a line back to the settings.
+const PICK_TITLE: &str = "IMPORT SAVE                       ESC GOES BACK";
+const PICK_HELP: &str = "UP/DOWN PICK  ENTER TWICE IMPORTS IT";
+const PICK_NONE: &str = "  NONE YET: PUT A SAVE ZIP INTO SAVES IN THE GAME FOLDER";
+const PICK_BACK: &str = "BACK TO THE SETTINGS";
+const ABOUT_PICK: [&str; 3] = [
+    "THE SAVE ZIPS IN SAVES, IN THE GAME FOLDER, NEWEST FIRST.",
+    "ENTER TWICE: THE GAME RESTARTS WITH THE SAVE PICKED.",
+    "YOUR OLD SAVE IS ZIPPED INTO SAVES FIRST, SO IT IS KEPT.",
+];
+/// The note after the first Enter on a save in the list: the second one imports it.
+const CONFIRM_IMPORT: &str = "ENTER AGAIN: IMPORT IT AND RESTART THE GAME";
+/// The longest save name shown in the list.
+const IMPORT_NAME: usize = 56;
+/// The last line of the box: where this build comes from.
+const REPO: &str = "GITHUB.COM/RYANABCRAFT/VICTORY-LITE-ENHANCED";
 const RIM: u32 = 4;
 const UPLOADS: usize = 4;
+
+/// A save's file name as the menu's letters can show it.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .map(|c| c.to_ascii_uppercase())
+        .map(|c| if c.is_ascii() && glyph(c as u8) != glyph(b'#') { c } else { '-' })
+        .take(IMPORT_NAME)
+        .collect()
+}
 
 /// A setting: the variable, its name in the menu, the values it takes
 /// (`""`: not set, the build's own default), and whether a change applies at once.
@@ -84,7 +123,14 @@ const ITEMS: &[Item] = &[
     Item { var: "VICTORY_PORT_CONSTANTS", label: "CONSTANTS HEAP IN PLACE", values: UNSET_ON, live: false },
 ];
 /// The lines after the settings.
-const ACTIONS: [&str; 4] = ["SAVE AND RESTART NOW", "SAVE FOR NEXT START", "RESET ALL TO PLAY DEFAULTS", "CLOSE"];
+const ACTIONS: [&str; 6] = [
+    "SAVE AND RESTART NOW",
+    "SAVE FOR NEXT START",
+    "RESET ALL TO PLAY DEFAULTS",
+    "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)",
+    "IMPORT SAVE (PICK FROM SAVES)",
+    "CLOSE",
+];
 
 fn get(var: &str) -> String {
     std::env::var(var).unwrap_or_default()
@@ -261,6 +307,11 @@ pub(super) struct Menu {
     painted: Option<String>,
     buffers: Option<Buffers>,
     failed: bool,
+    /// The saves in `Saves` that can be imported (read when the menu opens), and the line
+    /// picked in their list (`imports.len()`: the line back), shown while `picking`.
+    imports: Vec<String>,
+    import_at: usize,
+    picking: bool,
 }
 
 impl Menu {
@@ -272,7 +323,7 @@ impl Menu {
             crate::SETTINGS_MENU_OPEN.store(true, Ordering::Relaxed);
         }
         let values: Vec<String> = ITEMS.iter().map(|i| get(i.var)).collect();
-        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false }
+        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false }
     }
 
     fn open() -> bool {
@@ -280,6 +331,9 @@ impl Menu {
     }
 
     fn lines(&self) -> Vec<String> {
+        if self.picking {
+            return self.pick_lines();
+        }
         let total = ITEMS.len() + ACTIONS.len();
         let first = self.at.saturating_sub(ROWS / 2).min(total.saturating_sub(ROWS));
         let mut out = vec![
@@ -303,7 +357,40 @@ impl Menu {
             out.push(String::new());
         }
         out.push(String::new());
+        let about = if self.at == ITEMS.len() + EXPORT {
+            ABOUT_EXPORT
+        } else if self.at == ITEMS.len() + IMPORT {
+            ABOUT_IMPORT
+        } else {
+            [""; 3]
+        };
+        out.extend(about.iter().map(|l| (*l).to_owned()));
         out.push(if self.note.is_empty() { "* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE".to_owned() } else { self.note.clone() });
+        out.push(REPO.to_owned());
+        out
+    }
+
+    /// The list IMPORT SAVE opens, in the box's lines.
+    fn pick_lines(&self) -> Vec<String> {
+        let mut out = vec![PICK_TITLE.to_owned(), PICK_HELP.to_owned(), String::new()];
+        if self.imports.is_empty() {
+            out.push(PICK_NONE.to_owned());
+        }
+        let rows = ROWS - (out.len() - 3);
+        let total = self.imports.len() + 1;
+        let first = self.import_at.saturating_sub(rows / 2).min(total.saturating_sub(rows));
+        for row in first..(first + rows).min(total) {
+            let cursor = if row == self.import_at { '>' } else { ' ' };
+            let name = self.imports.get(row).map_or_else(|| PICK_BACK.to_owned(), |n| shown_name(n));
+            out.push(format!("{cursor} {name}").chars().take(COLUMNS as usize).collect());
+        }
+        while out.len() < 3 + ROWS {
+            out.push(String::new());
+        }
+        out.push(String::new());
+        out.extend(ABOUT_PICK.iter().map(|l| (*l).to_owned()));
+        out.push(if self.note.is_empty() { format!("{} IN SAVES", self.imports.len()) } else { self.note.clone() });
+        out.push(REPO.to_owned());
         out
     }
 
@@ -414,6 +501,66 @@ impl Menu {
         }
     }
 
+    /// Reads which saves `Saves` holds, keeping the one picked if it is still there.
+    fn read_imports(&mut self) {
+        let picked = self.imports.get(self.import_at).cloned();
+        self.imports = crate::save_share::share().map(|s| crate::save_share::exports(&s)).unwrap_or_default();
+        self.import_at = picked.and_then(|p| self.imports.iter().position(|n| *n == p)).unwrap_or(0);
+    }
+
+    /// Writes the game's save into a new zip in `Saves`.
+    fn export_save(&mut self) {
+        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
+            self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+            return;
+        };
+        let name = format!("save {}", crate::save_share::stamp());
+        match crate::save_share::export(&data, &share, &name) {
+            Ok(to) => {
+                tracing::info!(to = %to.display(), "settings menu: save exported");
+                self.note = format!("EXPORTED TO SAVES: {}.ZIP", shown_name(&name));
+                self.read_imports();
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, share = %share.display(), "settings menu: save not exported");
+                self.note = if e.kind() == std::io::ErrorKind::NotFound {
+                    "NOTHING TO EXPORT: THE GAME HAS NOT SAVED YET"
+                } else {
+                    "EXPORT FAILED: THE GAME FOLDER CANNOT BE WRITTEN"
+                }
+                .to_owned();
+            }
+        }
+    }
+
+    /// Stages the save picked to be put in place at the next start, and starts the game again.
+    fn import_save(&mut self) {
+        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
+            self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+            return;
+        };
+        let Some(name) = self.imports.get(self.import_at).cloned() else {
+            self.note = "NO SAVE TO IMPORT: PUT ONE IN SAVES FIRST".to_owned();
+            return;
+        };
+        if let Err(e) = crate::save_share::stage(&data, &share, &name) {
+            tracing::warn!(error = %e, name, "settings menu: save import not staged");
+            self.note = if e.kind() == std::io::ErrorKind::NotFound {
+                "IMPORT FAILED: NO SAVE IN THAT ZIP"
+            } else {
+                "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE"
+            }
+            .to_owned();
+            return;
+        }
+        tracing::info!(name, "settings menu: save import staged; put in place at the next start");
+        if std::env::var_os("VICTORY_MENU_PLAY").is_some() {
+            self.restart();
+        } else {
+            self.note = "IMPORTED: CLOSE THE GAME AND START IT AGAIN".to_owned();
+        }
+    }
+
     /// Removes the settings file: the launcher's own settings at the next start.
     fn reset(&mut self) {
         if let Some(path) = std::env::var_os("VICTORY_MENU_FILE") {
@@ -431,13 +578,42 @@ impl Menu {
         let total = ITEMS.len() + ACTIONS.len();
         for vk in pressed {
             let open = Self::open();
-            if vk == VK_F1 || (open && vk == VK_ESCAPE) {
-                crate::SETTINGS_MENU_OPEN.store(!open && vk == VK_F1, Ordering::Relaxed);
+            // Esc in the list of saves goes back to the settings.
+            if open && self.picking && vk == VK_ESCAPE {
+                self.picking = false;
                 self.note.clear();
                 self.changed = true;
                 continue;
             }
+            if vk == VK_F1 || (open && vk == VK_ESCAPE) {
+                crate::SETTINGS_MENU_OPEN.store(!open && vk == VK_F1, Ordering::Relaxed);
+                self.note.clear();
+                self.picking = false;
+                if !open {
+                    self.read_imports();
+                }
+                self.changed = true;
+                continue;
+            }
             if !open {
+                continue;
+            }
+            // Only an Enter right after the first one imports it.
+            let confirmed = self.note == CONFIRM_IMPORT;
+            if confirmed {
+                self.note.clear();
+            }
+            if self.picking {
+                let (n, back) = (self.imports.len() + 1, self.import_at >= self.imports.len());
+                match vk {
+                    VK_UP => self.import_at = (self.import_at + n - 1) % n,
+                    VK_DOWN => self.import_at = (self.import_at + 1) % n,
+                    VK_RETURN if back => self.picking = false,
+                    VK_RETURN if !confirmed => self.note = CONFIRM_IMPORT.to_owned(),
+                    VK_RETURN => self.import_save(),
+                    _ => {}
+                }
+                self.changed = true;
                 continue;
             }
             match vk {
@@ -456,6 +632,12 @@ impl Menu {
                         self.save();
                     }
                     2 => self.reset(),
+                    EXPORT => self.export_save(),
+                    IMPORT => {
+                        self.read_imports();
+                        self.import_at = 0;
+                        self.picking = true;
+                    }
                     _ => crate::SETTINGS_MENU_OPEN.store(false, Ordering::Relaxed),
                 },
                 _ => {}
@@ -539,7 +721,7 @@ mod tests {
 
     #[test]
     fn every_line_fits_and_every_character_has_a_picture() {
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
         menu.started = menu.values.clone();
         for at in 0..ITEMS.len() + ACTIONS.len() {
             menu.at = at;
@@ -553,8 +735,72 @@ mod tests {
     }
 
     #[test]
+    fn save_actions_fit_and_the_pick_list_shows_names_we_can_draw() {
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
+        menu.started = menu.values.clone();
+        assert_eq!(ACTIONS[EXPORT], "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)");
+        assert_eq!(ACTIONS[IMPORT], "IMPORT SAVE (PICK FROM SAVES)");
+        for (at, about) in [(EXPORT, ABOUT_EXPORT), (IMPORT, ABOUT_IMPORT)] {
+            menu.at = ITEMS.len() + at;
+            let lines = menu.lines();
+            assert_eq!(lines.len(), LINES as usize);
+            assert_eq!(&lines[lines.len() - 5..lines.len() - 2], about);
+            assert_eq!(lines[lines.len() - 1], REPO);
+        }
+        let notes = [
+            "SAVE FOLDERS NOT KNOWN IN THIS START",
+            "NOTHING TO EXPORT: THE GAME HAS NOT SAVED YET",
+            "EXPORT FAILED: THE GAME FOLDER CANNOT BE WRITTEN",
+            "NO SAVE TO IMPORT: PUT ONE IN SAVES FIRST",
+            "IMPORT FAILED: NO SAVE IN THAT ZIP",
+            "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE",
+            "IMPORTED: CLOSE THE GAME AND START IT AGAIN",
+            CONFIRM_IMPORT,
+        ];
+        for line in ABOUT_EXPORT.iter().chain(&ABOUT_IMPORT).chain(&ABOUT_PICK).chain(&[PICK_TITLE, PICK_HELP, PICK_NONE, PICK_BACK, REPO]).chain(&notes) {
+            assert!(line.len() <= COLUMNS as usize, "{line}");
+            assert!(line.bytes().all(|c| glyph(c.to_ascii_uppercase()) != glyph(b'#')), "{line}");
+        }
+        let names = vec![
+            "save 2026-11-27 23-45-10.zip".to_owned(),
+            "Jason's boat ~ 100% [\u{e9}] and a very long name that goes on and on.zip".to_owned(),
+        ];
+        menu.imports = names;
+        menu.at = ITEMS.len() + IMPORT;
+        menu.picking = true;
+        let check = |menu: &Menu| {
+            let lines = menu.lines();
+            assert_eq!(lines.len(), LINES as usize);
+            assert_eq!(lines[lines.len() - 1], REPO);
+            assert_eq!(&lines[lines.len() - 5..lines.len() - 2], ABOUT_PICK);
+            for line in &lines {
+                assert!(line.len() <= COLUMNS as usize, "{line}");
+                assert!(line.bytes().all(|c| glyph(c.to_ascii_uppercase()) != glyph(b'#')), "{line}");
+            }
+            lines
+        };
+        let lines = check(&menu);
+        assert!(lines.iter().any(|l| l == "> SAVE 2026-11-27 23-45-10.ZIP"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == &format!("  {PICK_BACK}")), "{lines:?}");
+        menu.import_at = 2;
+        assert!(check(&menu).iter().any(|l| l == &format!("> {PICK_BACK}")));
+        menu.imports = (0..50).map(|i| format!("save {i}.zip")).collect();
+        for at in [0, 25, 49, 50] {
+            menu.import_at = at;
+            let lines = check(&menu);
+            let picked = if at == 50 { format!("> {PICK_BACK}") } else { format!("> SAVE {at}.ZIP") };
+            assert!(lines.contains(&picked), "{at}: {lines:?}");
+        }
+        menu.imports.clear();
+        menu.import_at = 0;
+        let lines = check(&menu);
+        assert!(lines.iter().any(|l| l == PICK_NONE));
+        assert!(lines.iter().any(|l| l == &format!("> {PICK_BACK}")));
+    }
+
+    #[test]
     fn values_cycle_both_ways() {
-        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false };
+        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
         menu.started = menu.values.clone();
         let n = ITEMS[0].values.len();
         for _ in 0..n {
