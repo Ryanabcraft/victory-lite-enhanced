@@ -1,4 +1,4 @@
-import { mapRepo, mapCommits, extractSection, markdownToHtml, relativeDate, statusMessage } from './core.mjs';
+import { mapRepo, mapCommits, mapContributors, extractSection, markdownToHtml, relativeDate, statusMessage } from './core.mjs';
 
 const API = 'https://api.github.com/repos/Ryanabcraft/victory-lite-enhanced';
 const INTERVAL = 600_000;
@@ -129,12 +129,59 @@ async function refreshDocumentacao() {
   body.innerHTML = markdownToHtml(await fetchText(files[0].download_url));
 }
 
+function personCard(person) {
+  const card = document.createElement('article');
+  card.className = 'person';
+
+  if (person.avatar_url) {
+    const image = document.createElement('img');
+    image.src = person.avatar_url;
+    image.alt = `Avatar de ${person.login}`;
+    image.loading = 'lazy';
+    card.append(image);
+  }
+
+  const name = document.createElement('h3');
+  name.textContent = person.login;
+
+  const count = document.createElement('p');
+  count.textContent = `${person.contributions} ${person.contributions === 1 ? 'contribuição' : 'contribuições'}`;
+
+  card.append(name, count);
+
+  if (person.html_url) {
+    const link = document.createElement('a');
+    link.href = person.html_url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Ver perfil';
+    card.append(link);
+  }
+  return card;
+}
+
+async function refreshContribuidores() {
+  const [items, container] = await Promise.all([
+    api('/contributors?per_page=30'),
+    one('[data-live="contributors"]'),
+  ]);
+  if (!container) return;
+
+  const people = mapContributors(items);
+  if (typeof people === 'string') {
+    container.replaceChildren(document.createTextNode(people));
+    return;
+  }
+  container.replaceChildren(...people.map(personCard));
+}
+
 export async function refresh() {
   try {
     const page = document.body.dataset.page;
     if (page === 'home') await refreshHome();
     else if (page === 'instalar') await refreshInstalar();
     else if (page === 'documentacao') await refreshDocumentacao();
+    else if (page === 'contribuidores') await refreshContribuidores();
     showStatus();
     markUpdated();
   } catch (error) {
