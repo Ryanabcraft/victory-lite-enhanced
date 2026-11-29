@@ -1,7 +1,8 @@
-import { mapRepo, mapCommits, relativeDate, statusMessage } from './core.mjs';
+import { mapRepo, mapCommits, extractSection, markdownToHtml, relativeDate, statusMessage } from './core.mjs';
 
 const API = 'https://api.github.com/repos/Ryanabcraft/victory-lite-enhanced';
 const INTERVAL = 600_000;
+const INSTALL_HEADING = '## 2. Instalar (faça nessa ordem)';
 
 const one = (selector) => document.querySelector(selector);
 const all = (selector) => Array.from(document.querySelectorAll(selector));
@@ -64,10 +65,21 @@ async function refreshHome() {
   }
 }
 
+async function refreshInstalar() {
+  const readme = await api('/readme', 'application/vnd.github.raw');
+  const section = extractSection(readme, INSTALL_HEADING);
+  const body = one('[data-live="readme-install"]');
+  if (!body) return;
+  body.innerHTML = section
+    ? markdownToHtml(section)
+    : '<p>Seção de instalação não encontrada no README.</p>';
+}
+
 export async function refresh() {
   try {
     const page = document.body.dataset.page;
     if (page === 'home') await refreshHome();
+    else if (page === 'instalar') await refreshInstalar();
     showStatus();
     markUpdated();
   } catch (error) {

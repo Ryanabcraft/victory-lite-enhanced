@@ -86,6 +86,8 @@ a:hover { color: var(--pink); }
     linear-gradient(180deg, #2a1145 0%, #7a2a6e 38%, #ff4d94 66%, #ffb37c 88%, #ffd9a0 100%);
 }
 
+.hero--small { min-height: 38vh; padding-bottom: 3.5rem; }
+
 .hero::after {
   content: '';
   position: absolute;
