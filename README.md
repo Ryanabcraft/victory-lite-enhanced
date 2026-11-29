@@ -1,51 +1,42 @@
-# victory-lite-enhanced
+# VIctory — como jogar no Windows
 
-Roda o GTA VI (dump do Xbox Series v1.0.2.1) direto no Windows, com foco em **rodar bem em PC modesto**: RTX 3050 8 GB, i3 de 4 núcleos e 32 GB de RAM.
+Roda o GTA VI (dump do Xbox Series v1.0.2.1) no Windows. Feito para PC modesto: RTX 3050 8 GB, i3 de 4 núcleos e 32 GB de RAM.
 
-A imagem sai em **1920x1080 nativo**. Vem com:
-
-- **Controle de PS4 (DualShock 4)** funcionando por Bluetooth ou USB, sem Steam, sem DS4Windows.
-- **Mouse e teclado**: mouse mexe a câmera, WASD anda.
-- **FSR 3** (geração de frames da AMD, 2x).
-- **DLSS Quality** da NVIDIA.
-- Várias correções de CPU e VRAM para placa de 8 GB.
-
-Este é um repositório independente, mantido por Ryanabcraft. O código é aberto (GPL-3.0).
+Repo independente, mantido por Ryanabcraft. Código aberto: GPL-3.0.
 
 ---
 
-## 1. O que você precisa antes de começar
+## 1. O que você precisa
 
-1. **Windows 10 ou 11** (de preferência 11).
-2. **Placa NVIDIA GeForce RTX** com driver atualizado.
-3. **32 GB de RAM** (menos que isso vai travar).
-4. **SSD**, com bastante espaço livre.
-5. **O jogo**: sua própria cópia do dump do Xbox Series v1.0.2.1 — a pasta que contém `game_scarlett_master.exe`.
-   Este repositório **não contém nenhum arquivo do jogo**.
+1. Windows 10 ou 11.
+2. Placa NVIDIA RTX com driver atualizado.
+3. 32 GB de RAM.
+4. SSD com espaço livre.
+5. Sua própria cópia do dump do Xbox Series v1.0.2.1: a pasta que tem `game_scarlett_master.exe`.
+
+Este repo **não contém arquivos do jogo**. Você precisa ter o seu.
 
 ---
 
-## 2. Instalar (faça exatamente nessa ordem)
+## 2. Instalar (faça nessa ordem)
 
 ### Passo 1 — Instalar o Rust
 
-1. Abra o navegador e entre em **https://rustup.rs**
-2. Baixa o arquivo que aparece e abre.
-3. Pressione **Enter** quando perguntar. Deixa ele instalar tudo.
-4. Quando terminar, **feche e abra o PowerShell de novo** (importante).
+1. Abra **https://rustup.rs** no navegador.
+2. Baixe o arquivo e abra.
+3. Aperte **Enter** e deixe instalar.
+4. Feche e abra o PowerShell de novo.
 
 ### Passo 2 — Instalar o compilador da Microsoft
 
 1. Abra **https://visualstudio.microsoft.com/visual-cpp-build-tools/**
-2. Clique em **Baixar Build Tools**.
-3. Abra o instalador.
-4. Marque o item **"Desenvolvimento para desktop com C++"**.
-5. Clique em **Instalar**. Pode demorar.
-6. Quando terminar, reinicie o PC.
+2. Clique em **Baixar Build Tools** e abra o instalador.
+3. Marque **"Desenvolvimento para desktop com C++"**.
+4. Clique em **Instalar**. Depois reinicie o PC.
 
-### Passo 3 — Baixar este repositório
+### Passo 3 — Baixar este repo
 
-Abra o PowerShell e cole, uma linha por vez (aperte Enter depois de cada uma):
+Cole no PowerShell, uma linha por vez (aperte Enter após cada uma):
 
 ```powershell
 cd $env:USERPROFILE
@@ -53,47 +44,37 @@ git clone https://github.com/Ryanabcraft/victory-lite-enhanced.git
 cd victory-lite-enhanced
 ```
 
-Se `git` não for reconhecido, instale o Git: https://git-scm.com/download/win e abra o PowerShell de novo.
+Se `git` não for reconhecido, instale o Git (https://git-scm.com/download/win) e abra o PowerShell de novo.
 
 ### Passo 4 — Compilar (só uma vez)
 
-Ainda dentro da pasta `victory-lite-enhanced`, cole:
+Ainda na pasta do repo, cole:
 
 ```powershell
 cargo build --release --locked -p victory
 ```
 
-Vai demorar alguns minutos. Quando aparecer `Finished`, deu certo.
+Quando aparecer `Finished`, deu certo.
 
-### Passo 5 — Baixar os arquivos da NVIDIA e da AMD
+### Passo 5 — Jogar
 
-Ainda na mesma pasta, cole:
+Dê **duplo clique em `start.bat`**.
 
-```powershell
-.\Get-NVIDIA-DLSS.cmd
-powershell -ExecutionPolicy Bypass -File scripts\get-amd-fsr.ps1
-```
+Ele faz tudo sozinho:
 
-O primeiro baixa ~70 MB da NVIDIA (DLSS). O segundo baixa ~30 MB da AMD (FSR 3).
-Se a segunda der erro, rode no PowerShell normal de novo — é um problema conhecido do Windows com o comando de hash.
+- Acha o jogo.
+- Vê sua placa de vídeo e sua RAM.
+- Baixa as DLLs da NVIDIA e da AMD se faltarem.
+- Aquece o jogo e abre.
 
-### Passo 6 — Aponte para o seu jogo
+Na primeira vez demora. Pode levar cerca de 8 minutos. Depois fica rápido.
 
-Abra o arquivo **`start-lite.bat`** com o Bloco de Notas.
-Ache esta linha:
+Se ele não achar o jogo, abre uma janela do Windows para você escolher o `game_scarlett_master.exe`. O caminho fica salvo em `game-path.txt` (arquivo local, ignorado pelo git).
 
-```bat
-set "GAME=D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe"
-```
+Perfil padrão:
 
-Mude o caminho para a pasta **onde está o seu `game_scarlett_master.exe`**.
-Salve e feche.
-
-### Passo 7 — Jogar
-
-Dê **duplo clique em `start-lite.bat`**.
-
-Na primeira vez o jogo demora mais porque tem que traduzir os shaders. É normal.
+- **RTX:** DLSS Quality, FSR 3 2x, 30 FPS base, imagem em 1080p.
+- **Outras placas:** sem DLSS e sem frame gen.
 
 ---
 
@@ -109,91 +90,91 @@ Na primeira vez o jogo demora mais porque tem que traduzir os shaders. É normal
 | B / voltar | **R** ou **Backspace** |
 | X | **Espaço** |
 | Y | **F** |
+| LB / RB | **Tab** / **Q** |
 | Menu | **Esc** |
 | Ver mapa | **V** |
 
-**Controle de PS4:** liga o controle antes de abrir o jogo. Ele funciona sozinho, por Bluetooth ou USB. Não precisa instalar nada.
+Mouse e teclado já vem ligado. As teclas ficam em `bindings.ini`. Para mudar, edite o arquivo com o jogo fechado e abra de novo.
 
-**F1** abre o menu de ajustes. **F3** mostra o painel com FPS, memória e outros números.
+**Controle de PS4 ou DualSense:** ligue o controle antes de abrir o jogo. Funciona por Bluetooth ou USB. Não precisa de DS4Windows nem de Steam.
 
-Se o mouse não responder, clique dentro da janela do jogo primeiro.
-
----
-
-## 4. Ajustes (opcional)
-
-Tudo está no **`start-lite.bat`**. As linhas importantes:
-
-```bat
-set "VICTORY_DLSS_MODE=quality"      :: qualidade do upscaling
-set "VICTORY_FSR_FRAMEGEN=1"         :: liga o FSR 3 (2x)
-set "VICTORY_TEXTURE_ROOM_PERCENT=80":: guarda VRAM pro frame gen
-set "VICTORY_FRAME_INTERVAL_US=33333":: limite de 30 FPS base
-set "VICTORY_MNK=1"                  :: mouse e teclado
-```
-
-Quer **1080p 100% sem upscaling e sem frame gen**? Troca por:
-
-```bat
-set "VICTORY_DLSS_MODE=dlaa"
-set "VICTORY_FSR_FRAMEGEN=0"
-```
-
-Fica mais nítido, mas perde frames.
-
-Quer **desligar o mouse e teclado**? Muda `VICTORY_MNK=0`.
-
-As teclas ficam no arquivo **`bindings.ini`**. Edita, salva e abre o jogo de novo.
+Se o mouse não mexer, clique dentro da janela do jogo primeiro.
 
 ---
 
-## 5. Se der problema
+## 4. Save da cidade
+
+O `savegame.zip` e o `savegame-city.bat` já vêm no repo.
+
+1. Dê **duplo clique em `savegame-city.bat`**.
+2. Ele pega o `savegame.zip` que está ao lado dele.
+3. Ele faz backup do seu save atual na Área de Trabalho.
+4. Ele instala o save da cidade.
+
+Abra o jogo e use **Continuar / Load Game**. Não precisa apertar F1.
+
+O bat também copia o zip para a pasta `Saves` do jogo. Isso é opcional: serve para reimportar pelo F1 depois.
+
+Quer conferir sem mudar nada? Na pasta do repo, rode:
+
+```powershell
+.\savegame-city.bat -check
+```
+
+Para compartilhar seu save, dê duplo clique em **`export-save.bat`**. Ele cria um `savegame.zip` ao lado dele.
+
+---
+
+## 5. As teclas F
+
+| Tecla | O que faz |
+|---|---|
+| **F1** | Abre o menu: ajustes, EXPORT SAVE e IMPORT SAVE |
+| **F2** | Caixa "WHAT LIMITS FPS" (diz o que está limitando os FPS) |
+| **F3** | Painel com números e a tag do build |
+| **F7 / F8** | Linhas de flush (limpeza da placa) |
+
+No menu do F1: **Up/Down** escolhe, **Left/Right** muda o valor, **Enter** confirma e **Esc** fecha.
+
+---
+
+## 6. Ajustes opcionais
+
+**Só mexa se souber o que está fazendo.**
+
+Abra o `start.bat` com o Bloco de Notas. As linhas são estas:
+
+```bat
+set "VICTORY_MNK=1"                   :: mouse e teclado (0 desliga)
+set "VICTORY_DLSS_MODE=quality"       :: qualidade do DLSS
+set "VICTORY_FSR_FRAMEGEN=1"          :: FSR 3 2x (0 desliga)
+set "VICTORY_FRAME_INTERVAL_US=33333" :: limite de 30 FPS
+set "VICTORY_SECTION_MB=2"            :: menos travadas em placa de 8 GB
+set "VICTORY_WIDE_THREADS=4"          :: threads extras para o processador
+```
+
+Salve e rode o `start.bat` de novo.
+
+Se quiser apontar o jogo na mão, use a variável `VICTORY_GAME_DIR` com a pasta onde está o `game_scarlett_master.exe`.
+
+---
+
+## 7. Problemas comuns
 
 | Problema | O que fazer |
 |---|---|
+| Está demorando na primeira vez | É o aquecimento. Espere. |
+| Apareceu aviso de RAM | Seu PC tem menos de 30 GB. Pode travar. |
+| Aviso de DLL da AMD | O `start.bat` baixa sozinho. Sem ela, o FSR 3 fica desligado. |
 | "victory.exe not found" | Falta compilar. Volte ao Passo 4. |
-| "game_scarlett_master.exe not found" | O caminho no `start-lite.bat` está errado. Volte ao Passo 6. |
-| Tela preta no começo | É normal, está traduzindo shaders. Espera alguns minutos. |
+| "game_scarlett_master.exe not found" | Escolha o .exe na janela que abriu. |
 | Mouse não mexe | Clique dentro da janela do jogo. |
-| Controle não responde | Desliga e liga de novo antes de abrir o jogo. |
-| Trava em cena pesada | Tira o `VICTORY_FSR_FRAMEGEN=1` (muda pra `0`). |
-| Quer voltar ao estado anterior | Use `victory-working-backup.exe` (se existir na pasta). |
+| Controle não responde | Desligue e ligue o controle antes de abrir o jogo. |
 
-Os logs ficam em:
-
-```
-C:\Users\<seu usuario>\AppData\Local\victory\logs
-```
+Os logs ficam em `%USERPROFILE%\AppData\Local\victory\logs`.
 
 ---
 
-## 6. Branches
+## 8. Licença
 
-- **main** — versão estável, nunca mexe nela.
-- **dev** — onde as melhorias novas são feitas. É a que está ativa agora.
-
----
-
-## 7. Instalar um savegame
-
-O ZIP **`savegame.zip`** já vem junto com este repositório. Um save completo precisa conter **as duas pastas** `saves\` e `storage\`. Se o ZIP tiver só `storage\`, o jogo não reconhece o save e o instalador avisa.
-
-1. Dê duplo clique em **`savegame-city.bat`**.
-2. Ele pega o `savegame.zip` que está ao lado dele, acha a pasta de dados do jogo neste PC, faz backup do save atual na Área de Trabalho e instala o novo.
-3. Abra o jogo e use **Continuar / Load Game**.
-
-Para conferir sem instalar nada:
-
-```
-savegame-city.bat -check
-```
-
-O save em si não está neste repositório. Cada pessoa precisa ter o ZIP dela.
-
----
-
-## 8. Créditos e licença
-
-Este código é baseado em VIctory e VIctory-NVIDIA, com contribuições da comunidade. Todos os créditos dos autores originais são mantidos.
-
-Licença: **GPL-3.0**. O arquivo `LICENSE` está na raiz.
+GPL-3.0. O arquivo `LICENSE` está na pasta do repo.
