@@ -373,7 +373,7 @@ fn wide_fallback_on() -> bool {
 /// glossy surface (green floors, glitter in windows, 2026-11-28). Left out by default; set
 /// `VICTORY_WAVE_WIDE_FALLBACK_SKIP=` (empty) to opt in, or a comma-separated list of digest
 /// prefixes to choose which programs are left out.
-const WIDE_SKIP_DEFAULT: [&str; 13] = [
+const WIDE_SKIP_DEFAULT: [&str; 20] = [
     "068786c4b7e04851",
     "0ffd3b911e35e7d0",
     "1069ceb574bc92ca",
@@ -387,6 +387,15 @@ const WIDE_SKIP_DEFAULT: [&str; 13] = [
     "780546beec578f2c",
     "81c535cf85fd9fd5",
     "cdaa46da629ca631",
+    // The indirect light's screen probes: the wave-wide form shades them
+    // wrong (upstream's list, 20 programs).
+    "0f9382de73901605",
+    "5964b734c70b91eb",
+    "be1e7049f0bd75d0",
+    "c44697c4f620d86e",
+    "ca91c1392fd098a4",
+    "d5f6125b52723fc9",
+    "f76abe011ea678b3",
 ];
 
 /// Whether this program is left out of the wave-wide last resort.

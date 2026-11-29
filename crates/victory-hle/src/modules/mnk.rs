@@ -130,10 +130,6 @@ fn config() -> Option<Arc<Bindings>> {
     CONFIG.get_or_init(|| load().map(Arc::new)).clone()
 }
 
-pub(crate) fn enabled() -> bool {
-    config().is_some()
-}
-
 #[derive(Default)]
 struct Mouse {
     window: usize,

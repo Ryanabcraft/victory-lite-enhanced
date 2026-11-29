@@ -47,12 +47,15 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     let pressure = crate::residency::pressured();
     let host_low = crate::residency::host_room_low();
     let limit = if host_low { SPARE } else { spares(memory, crate::host::keep_freed() && !pressure) };
-    SPARES.store(limit, Ordering::Relaxed);
+    // `VICTORY_SPARE_SCALE=1`: cap empty texture blocks by the DXGI budget,
+    // leaving the staging and buffer pools on the old limit.
+    let texture_limit = texture_spares(memory, limit, spare_scale().then(ahead));
+    SPARES.store(texture_limit, Ordering::Relaxed);
     let tick = now();
     // A full pool can become idle while another subsystem needs the VRAM.
     // A busy allocator observes the new limit on its next allocation or tick.
     if let Ok(mut pool) = TEXTURES.try_lock() {
-        pool.reclaim(tick, limit, true);
+        pool.reclaim(tick, texture_limit, true);
     }
     if let Ok(mut pool) = STAGING.try_lock() {
         let staging_limit = if crate::residency::critical_commit() {
@@ -70,6 +73,28 @@ fn spares(memory: Option<[u64; 4]>, keep: bool) -> usize {
     match memory {
         Some([budget, used, ..]) if keep && u128::from(used) * 100 < u128::from(budget) * 85 => SPARE_KEPT,
         _ => SPARE,
+    }
+}
+
+/// Caps empty texture blocks by the DXGI budget only with
+/// `VICTORY_SPARE_SCALE=1` (off by default; an A/B switch).
+fn spare_scale() -> bool {
+    static SCALE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| std::env::var_os("VICTORY_SPARE_SCALE").is_some_and(|v| v == "1"))
+}
+
+/// `limit` for the texture pool: at most a 32nd of the budget in whole
+/// blocks, but never fewer than the ripe target or the staging ceiling.
+fn texture_spares(memory: Option<[u64; 4]>, limit: usize, ripe_ahead: Option<usize>) -> usize {
+    match (memory, ripe_ahead) {
+        (Some([budget, ..]), Some(ripe_ahead)) => {
+            let scaled = (budget / 32 / BLOCK)
+                .max(ripe_ahead as u64)
+                .max(STAGING_KEPT as u64)
+                .min(SPARE_KEPT as u64);
+            limit.min(scaled as usize)
+        }
+        _ => limit,
     }
 }
 
@@ -96,6 +121,8 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_POOL").is_none_or(|v| v != "0"))
 }
 
+const DEFAULT_RIPE_BLOCKS: usize = 12;
+
 /// How many blocks of textures are made ahead, so that one has been there
 /// for a while when its first piece is taken (`VICTORY_RIPE_BLOCKS`, 12;
 /// 0: none, and new blocks are used at once, as before).
@@ -110,7 +137,12 @@ pub(crate) fn on() -> bool {
 /// no such lists: pieces are cut from those first.
 fn ahead() -> usize {
     static AHEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *AHEAD.get_or_init(|| std::env::var("VICTORY_RIPE_BLOCKS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(12))
+    *AHEAD.get_or_init(|| {
+        std::env::var("VICTORY_RIPE_BLOCKS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(DEFAULT_RIPE_BLOCKS)
+    })
 }
 
 /// Submissions begun and finished ([`crate::host::submissions`]), and how
@@ -762,6 +794,20 @@ mod tests {
         assert_eq!(spares(Some([100, 85, 0, 0]), true), SPARE);
         assert_eq!(spares(Some([100, 10, 0, 0]), false), SPARE);
         assert_eq!(spares(None, true), SPARE);
+    }
+
+    #[test]
+    fn empty_texture_blocks_scale_only_when_opted_in() {
+        let small = Some([1 << 30, 0, 0, 0]);
+        let legacy = spares(small, true);
+        // No switch: the old limit, whatever the budget.
+        assert_eq!(texture_spares(small, legacy, None), legacy);
+        // With it: a 32nd of a 1 GiB budget is one 32 MiB block, but the
+        // ripe and staging floors keep three; under pressure it stays SPARE.
+        assert_eq!(texture_spares(small, legacy, Some(0)), 3);
+        assert_eq!(texture_spares(small, legacy, Some(DEFAULT_RIPE_BLOCKS)), legacy.min(6));
+        assert_eq!(texture_spares(small, SPARE, Some(DEFAULT_RIPE_BLOCKS)), SPARE);
+        assert_eq!(texture_spares(None, SPARE, Some(DEFAULT_RIPE_BLOCKS)), SPARE);
     }
 
     #[test]

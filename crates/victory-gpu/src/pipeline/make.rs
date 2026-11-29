@@ -295,9 +295,71 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         let frame = crate::frame::current();
         p.asked_frame.store(frame, Ordering::Relaxed);
         start(p, REQUESTED);
-        wait(p, frame);
+        if p.graphics.is_none() && compute_waits() && compute_room(frame) {
+            // Made here, or waited for while a worker makes it.
+            let began = Instant::now();
+            p.make();
+            compute_spent(frame, began.elapsed());
+        } else {
+            wait(p, frame);
+        }
     }
     p.made.get()?.as_ref()
+}
+
+/// Whether a dispatch waits for its compute pipeline until it is made,
+/// whatever the frame's budget ([`wait_budget`]); a draw still waits within
+/// the budget and is dropped while its pipeline is not there.
+///
+/// A dropped dispatch may not be drawn again: the title runs some compute
+/// passes once, when a scene changes, and what they leave is read for as
+/// long as the scene lasts. A wait of seconds once (the pipeline library
+/// has it on the next run) against a picture wrong until the scene ends.
+/// On by default; `VICTORY_PIPELINE_COMPUTE_WAIT=0`: within the budget, as
+/// before.
+fn compute_waits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_COMPUTE_WAIT").is_none_or(|v| v != "0"))
+}
+
+/// How long all the compute waits of one frame may take together
+/// (`VICTORY_PIPELINE_COMPUTE_WAIT_MS`, 3000). Below the title's 30 s
+/// watchdog: with nothing in the library, one frame of the prologue met
+/// dozens of compute programs and made them one after the other for over
+/// 30 s.
+fn compute_waits_most() -> Duration {
+    static MOST: OnceLock<Duration> = OnceLock::new();
+    *MOST.get_or_init(|| {
+        let ms = std::env::var("VICTORY_PIPELINE_COMPUTE_WAIT_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(3000);
+        Duration::from_millis(ms)
+    })
+}
+
+/// The frame [`compute_spent`] counts for, and what its dispatches waited
+/// for their compute pipelines so far.
+static COMPUTE_SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
+
+/// Whether a dispatch of `frame` may still wait for its compute pipeline
+/// until it is made; a frame waits at most [`compute_waits_most`] for all of
+/// them together, then within the ordinary budget.
+fn compute_room(frame: u64) -> bool {
+    let mut spent = COMPUTE_SPENT.lock().unwrap_or_else(|e| e.into_inner());
+    if spent.0 != frame {
+        *spent = (frame, Duration::ZERO);
+    }
+    spent.1 < compute_waits_most()
+}
+
+/// `took` was waited by a dispatch of `frame` for its compute pipeline.
+fn compute_spent(frame: u64, took: Duration) {
+    let mut spent = COMPUTE_SPENT.lock().unwrap_or_else(|e| e.into_inner());
+    if spent.0 != frame {
+        *spent = (frame, Duration::ZERO);
+    }
+    spent.1 += took;
+    if spent.1 >= compute_waits_most() && spent.1 - took < compute_waits_most() {
+        tracing::info!(frame, waited_ms = spent.1.as_millis() as u64, "compute pipelines: this frame waited its most for them; the rest are made by the workers");
+    }
 }
 
 /// The host pipeline if it is made; otherwise queues it (on first use) and
@@ -355,11 +417,63 @@ fn shared_budget() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_SHARED").is_none_or(|v| v != "0"))
 }
 
+/// When a frame last reached our window, in microseconds from [`EPOCH`]
+/// plus one (0: none yet), for [`held_room`].
+static PRESENTED_US: AtomicU64 = AtomicU64::new(0);
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+/// The present whose held frame was told of (one line per held frame).
+static HELD_TOLD: AtomicU64 = AtomicU64::new(0);
+
+fn since_epoch_us() -> u64 {
+    EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+/// A frame reached our window.
+pub(crate) fn presented() {
+    if held_limit().is_some() {
+        PRESENTED_US.store(since_epoch_us() + 1, Ordering::Relaxed);
+    }
+}
+
+/// How long the title may go without a present before pipeline waits stop
+/// (`VICTORY_HELD_FRAME_MS`, off by default). The title's watchdog ends the
+/// run when no frame is shown for 30 s; a cold library can hold one frame
+/// past that with a budget for each of several passes.
+fn held_limit() -> Option<Duration> {
+    static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let millis = std::env::var("VICTORY_HELD_FRAME_MS").ok()?.trim().parse::<u64>().ok()?;
+        tracing::info!(millis, "pipeline waits stop once a frame is held this long");
+        (millis > 0).then(|| Duration::from_millis(millis))
+    })
+}
+
+/// What is left of [`held_limit`] since the last present (`None`: no limit,
+/// or nothing presented yet). Past it, says so once for that present.
+fn held_room() -> Option<Duration> {
+    let limit = held_limit()?;
+    let at = PRESENTED_US.load(Ordering::Relaxed);
+    if at == 0 {
+        return None;
+    }
+    let held = Duration::from_micros(since_epoch_us().saturating_sub(at - 1));
+    let room = limit.saturating_sub(held);
+    if room.is_zero() && HELD_TOLD.swap(at, Ordering::Relaxed) != at {
+        tracing::warn!(
+            held_ms = held.as_millis() as u64,
+            still_being_made = waiting(),
+            "a frame held past VICTORY_HELD_FRAME_MS: its draws do not wait for pipelines until the next present"
+        );
+    }
+    Some(room)
+}
+
 /// Waits for `p` while frame `frame` has budget left.
 fn wait(p: &Pending, frame: u64) {
     let screen = p.screen && screens_first();
     let budget = if screen { screen_budget() } else { wait_budget() };
-    if budget.is_zero() {
+    let room = held_room();
+    if budget.is_zero() || room.is_some_and(|r| r.is_zero()) {
         return;
     }
     // The frame the budget belongs to, and what was waited of it (or is
@@ -372,7 +486,7 @@ fn wait(p: &Pending, frame: u64) {
         if spent.0 != frame {
             *spent = (frame, Duration::ZERO);
         }
-        let left = budget.saturating_sub(spent.1);
+        let left = budget.saturating_sub(spent.1).min(room.unwrap_or(Duration::MAX));
         if shared {
             spent.1 += left;
         }
@@ -639,8 +753,29 @@ fn workers() -> bool {
                 running = true;
             }
         }
+        if let Some(every) = save_timer() {
+            tracing::info!(secs = every.as_secs(), "pipeline library also saved on a timer");
+            let saver = std::thread::Builder::new().name("victory-pipelines-save".into()).spawn(move || loop {
+                std::thread::sleep(every);
+                super::library::save(false);
+            });
+            if let Err(e) = saver {
+                tracing::warn!(error = %e, "no pipeline library saver");
+            }
+        }
         running
     })
+}
+
+/// `VICTORY_LIBRARY_SAVE_TIMER_S=N`: the library is also saved every N
+/// seconds (5 to 3600) on a thread of its own. Unset (the default): no timer.
+fn save_timer() -> Option<Duration> {
+    save_timer_from(std::env::var("VICTORY_LIBRARY_SAVE_TIMER_S").ok().as_deref())
+}
+
+fn save_timer_from(v: Option<&str>) -> Option<Duration> {
+    let secs: u64 = v?.trim().parse().ok()?;
+    (secs > 0).then(|| Duration::from_secs(secs.clamp(5, 3600)))
 }
 
 /// The most pipelines waiting at once since the workers last ran out.
@@ -664,6 +799,15 @@ fn drained() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_timer_is_off_unless_asked() {
+        assert_eq!(save_timer_from(None), None);
+        assert_eq!(save_timer_from(Some("0")), None);
+        assert_eq!(save_timer_from(Some("x")), None);
+        assert_eq!(save_timer_from(Some("20")), Some(Duration::from_secs(20)));
+        assert_eq!(save_timer_from(Some("1")), Some(Duration::from_secs(5)));
+    }
 
     #[test]
     fn worker_count_follows_the_processors_and_the_switch() {
@@ -723,7 +867,14 @@ mod tests {
         let p = Arc::new(p);
 
         assert!(!super::super::library::wanted_early(&p.key));
-        assert!(ready(&p).is_none());
+        let r = ready(&p);
+        if compute_waits() {
+            // A compute pipeline is made on the asking thread
+            // (`VICTORY_PIPELINE_COMPUTE_WAIT`, on by default).
+            assert!(p.made.get().is_some());
+            return;
+        }
+        assert!(r.is_none());
         assert!(p.made.get().is_none());
         assert!(super::super::library::wanted_early(&p.key));
     }
