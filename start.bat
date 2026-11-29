@@ -68,6 +68,15 @@ if not "!GPU:NVIDIA=!"=="!GPU!" (
 if not "!GPU:Radeon=!"=="!GPU!" set "FAMILY=amd"
 if not "!GPU:Arc=!"=="!GPU!" set "FAMILY=intel"
 
+rem ---- 2b. Detecta a VRAM (MB) e escolhe o DLSS --------------------------------
+set "VRAMMB=0"
+for /f %%v in ('powershell -NoProfile -Command "$v=0; foreach($d in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Video' -ErrorAction SilentlyContinue){ $x=(Get-ItemProperty ($d.PSPath + '\0000') -Name HardwareInformation.qwMemorySize -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'; if($x -gt $v){$v=$x} }; if($v -gt 0){[math]::Round($v/1MB)}else{0}" 2^>nul') do set "VRAMMB=%%v"
+if "!VRAMMB!"=="0" echo VRAM  :  desconhecida
+if not "!VRAMMB!"=="0" echo VRAM  :  !VRAMMB! MB
+set "DLSSMODE=quality"
+if !VRAMMB! GTR 0 if !VRAMMB! LEQ 4096 set "DLSSMODE=performance"
+if !VRAMMB! GTR 4096 if !VRAMMB! LEQ 12288 set "DLSSMODE=balanced"
+
 set "RAMGB=0"
 for /f %%r in ('powershell -NoProfile -Command "[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB)" 2^>nul') do set "RAMGB=%%r"
 echo Memoria: !RAMGB! GB
@@ -78,7 +87,7 @@ set "FX=%LOCALAPPDATA%\victory\amd-fidelityfx"
 
 rem ---- 3. Configuracao por familia -------------------------------------------
 if "!FAMILY!"=="rtx" (
-  echo Perfil: RTX - DLSS Quality + FSR 3 2x + 30 FPS
+  echo Perfil: RTX - DLSS !DLSSMODE! + FSR 3 2x + 30 FPS
   if not exist "%SL%\sl.interposer.dll" (
     echo Baixando arquivos da NVIDIA ...
     call "%REPO%Get-NVIDIA-DLSS.cmd"
@@ -94,10 +103,10 @@ if "!FAMILY!"=="rtx" (
     echo [AVISO] Sem DLLs da AMD, FSR 3 fica desligado.
   )
   set "VICTORY_DLSS=1"
-  set "VICTORY_DLSS_MODE=quality"
+  set "VICTORY_DLSS_MODE=!DLSSMODE!"
   set "VICTORY_FSR_FRAMEGEN=1"
   set "VICTORY_TEXTURE_ROOM_PERCENT=80"
-  set "VICTORY_MENU_DLSS=quality"
+  set "VICTORY_MENU_DLSS=!DLSSMODE!"
   set "VICTORY_MENU_FRAMEGEN=2"
   set "VICTORY_MENU_FG_TYPE=fsr"
 ) else (
