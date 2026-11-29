@@ -1,8 +1,8 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
-//! (host slots 0-3) and, in the slots XInput leaves empty, straight from HID
-//! PlayStation pads (`playstation`); while none is connected, the keyboard
-//! (or, with `VICTORY_MNK=1`, mouse and keyboard) drives one stand-in
-//! gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own too. A
+//! (host slots 0-3) or, when one is connected, straight from HID PlayStation
+//! pads (`playstation`); the keyboard (or, with `VICTORY_MNK=1`, mouse and
+//! keyboard) also drives one stand-in gamepad (`FALLBACK_BUTTONS`). The
+//! keyboard is a device of its own too. A
 //! poll thread turns host state into readings (a new one per change) and runs
 //! device callbacks on connect and disconnect.
 #![allow(non_snake_case)]
@@ -1210,10 +1210,8 @@ mod host {
 
     impl Host {
         fn xinput(&mut self, slot: usize) -> Option<PadState> {
-            // Mouse and keyboard replace the pads, rather than merging with them.
-            if super::mnk::enabled() {
-                return None;
-            }
+            // Mouse and keyboard are merged into the one pad by the hub, so
+            // they do not hide a connected controller.
             if self.empty_until[slot].is_some_and(|until| Instant::now() < until) {
                 return None;
             }
@@ -1230,16 +1228,22 @@ mod host {
 
     impl Source for Host {
         fn pad(&mut self, slot: usize) -> Option<PadState> {
-            // XInput first; HID PlayStation pads take the slots it leaves free
-            // (`VICTORY_DUALSENSE`: 0 off, 1 beside XInput, else only when empty).
+            // Both sources are read once per poll. `VICTORY_DUALSENSE`: 0 off,
+            // 1 beside XInput, else HID Sony pads when one is connected.
             if slot == 0 {
                 let xinput = std::array::from_fn(|slot| self.xinput(slot));
-                self.pads = super::playstation::slots(
-                    super::playstation::mode(),
-                    xinput,
-                    &mut self.hid_slots,
-                    super::playstation::pads,
-                );
+                let hid = super::playstation::pads();
+                let mode = super::playstation::mode();
+                static LOGGED: std::sync::Once = std::sync::Once::new();
+                LOGGED.call_once(|| {
+                    tracing::info!(
+                        hid_pads = hid.len(),
+                        xinput_pads = xinput.iter().flatten().count(),
+                        source = super::playstation::choose(mode, hid.len()).label(),
+                        "input source selected"
+                    );
+                });
+                self.pads = super::playstation::slots(mode, xinput, &mut self.hid_slots, &hid);
             }
             #[allow(unused_mut)]
             let mut pad = self.pads[slot]?;

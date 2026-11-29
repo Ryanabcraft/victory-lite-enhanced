@@ -4,8 +4,9 @@
 //! Input, DS4Windows) XInput never lists them. Reports can be USB or
 //! Bluetooth. A scan thread looks for new pads every [`SCAN`]; each pad has a
 //! reader thread that keeps its latest state until the pad goes away, and
-//! sends the pad the motor speeds the title last asked for. By default XInput
-//! has priority over HID, since a remapper can present the same pad twice.
+//! sends the pad the motor speeds the title last asked for. By default a
+//! connected HID pad wins, since a remapper can present the same pad twice as
+//! XInput; with no HID pad, XInput is used.
 //!
 //! The DualShock 4 reading and the rumble reports (both pads, with the CRC
 //! that Bluetooth output reports carry) are ported from
@@ -264,7 +265,7 @@ pub(super) enum Mode {
 
 /// `VICTORY_DUALSENSE`, named before the DualShock 4 was read and kept for
 /// both: 0 reads no PlayStation pad, 1 reads them beside XInput's pads, and
-/// anything else only while XInput lists none.
+/// anything else (the default) prefers them when one is connected.
 #[cfg(windows)]
 pub(super) fn mode() -> Mode {
     static MODE: std::sync::LazyLock<Mode> =
@@ -276,30 +277,70 @@ pub(super) fn mode() -> Mode {
     *MODE
 }
 
-/// XInput does not identify the corresponding physical HID device. Prefer
-/// it in automatic mode. If both sources are requested, retain the slot of
-/// every connected HID pad unless that slot has been claimed by XInput.
+/// The source feeding the pads, as chosen once per poll (and logged once).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Choice {
+    Off,
+    Both,
+    AutoHid,
+    AutoXinput,
+}
+
+impl Choice {
+    /// The word used in the first-poll log.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Both => "both",
+            Self::AutoHid => "auto hid",
+            Self::AutoXinput => "auto xinput",
+        }
+    }
+}
+
+/// The settings and the HID pads detected this poll decide the source.
+/// Automatic mode takes the Sony pads when there are any: a remapper can
+/// present the same pad as XInput, which would otherwise be a second player.
+pub(super) fn choose(mode: Mode, hid: usize) -> Choice {
+    match mode {
+        Mode::Off => Choice::Off,
+        Mode::Both => Choice::Both,
+        Mode::Auto if hid > 0 => Choice::AutoHid,
+        Mode::Auto => Choice::AutoXinput,
+    }
+}
+
+/// Fills the slots from the source [`choose`] picked for this poll. `hid` is
+/// read by the caller once for every poll, not once per source. When both
+/// sources are used, a connected HID pad keeps its slot unless XInput claims
+/// it.
 pub(super) fn slots(
     mode: Mode,
     mut xinput: [Option<PadState>; super::PADS],
     assigned: &mut [Option<u64>; super::PADS],
-    hid: impl FnOnce() -> Vec<(u64, PadState)>,
+    hid: &[(u64, PadState)],
 ) -> [Option<PadState>; super::PADS] {
-    if mode == Mode::Off || mode == Mode::Auto && xinput.iter().any(Option::is_some) {
-        assigned.fill(None);
-        return xinput;
+    match choose(mode, hid.len()) {
+        Choice::Off | Choice::AutoXinput => {
+            assigned.fill(None);
+            return xinput;
+        }
+        Choice::AutoHid => {
+            xinput.fill(None);
+            assigned.fill(None);
+        }
+        Choice::Both => {}
     }
-    let pads = hid();
     for (slot, owner) in xinput.iter_mut().zip(assigned.iter_mut()) {
         if slot.is_none()
-            && let Some((_, state)) = pads.iter().find(|(id, _)| Some(*id) == *owner)
+            && let Some((_, state)) = hid.iter().find(|(id, _)| Some(*id) == *owner)
         {
             *slot = Some(*state);
         } else {
             *owner = None;
         }
     }
-    for (id, state) in pads {
+    for &(id, state) in hid {
         if assigned.contains(&Some(id)) {
             continue;
         }
@@ -876,7 +917,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_input_prefers_the_remapper_in_any_slot_and_falls_back_to_hid() {
+    fn automatic_input_uses_xinput_without_a_sony_pad() {
+        let x = PadState {
+            buttons: A,
+            ..PadState::default()
+        };
+        let xinput = [None, Some(x), None, None];
+        let mut assigned = [None; super::super::PADS];
+        assert_eq!(slots(Mode::Auto, xinput, &mut assigned, &[]), xinput);
+        assert_eq!(choose(Mode::Auto, 0), Choice::AutoXinput);
+    }
+
+    #[test]
+    fn automatic_input_prefers_hid_over_a_remapped_xinput_pad() {
         let physical = PadState {
             buttons: A,
             ..PadState::default()
@@ -886,27 +939,68 @@ mod tests {
             ..PadState::default()
         };
         let mut assigned = [None; super::super::PADS];
-        let none = [None; super::super::PADS];
         let xinput = [None, None, Some(remapped), None];
-
         assert_eq!(
-            slots(Mode::Auto, none, &mut assigned, || vec![(1, physical)])[0],
-            Some(physical)
+            slots(Mode::Auto, xinput, &mut assigned, &[(1, physical)]),
+            [Some(physical), None, None, None]
         );
+        assert_eq!(choose(Mode::Auto, 1), Choice::AutoHid);
+        // A Sony pad found in a later slot still wins, and takes slot 0.
         assert_eq!(
-            slots(Mode::Auto, xinput, &mut assigned, || panic!(
-                "HID not needed"
-            )),
+            slots(Mode::Auto, xinput, &mut assigned, &[(2, physical)]),
+            [Some(physical), None, None, None]
+        );
+    }
+
+    #[test]
+    fn off_uses_only_xinput_even_with_a_sony_pad_connected() {
+        let x = PadState {
+            buttons: A,
+            ..PadState::default()
+        };
+        let hid_pad = PadState {
+            buttons: B,
+            ..PadState::default()
+        };
+        let xinput = [None, Some(x), None, None];
+        let mut assigned = [None; super::super::PADS];
+        assert_eq!(
+            slots(Mode::Off, xinput, &mut assigned, &[(1, hid_pad)]),
             xinput
         );
         assert_eq!(
-            slots(Mode::Off, none, &mut assigned, || panic!("HID disabled")),
-            none
+            slots(
+                Mode::Off,
+                [None; super::super::PADS],
+                &mut assigned,
+                &[(1, hid_pad)]
+            ),
+            [None; super::super::PADS]
         );
+        assert_eq!(choose(Mode::Off, 1), Choice::Off);
+    }
+
+    #[test]
+    fn both_uses_xinput_and_hid_pads_together() {
+        let a = PadState {
+            buttons: A,
+            ..PadState::default()
+        };
+        let b = PadState {
+            buttons: B,
+            ..PadState::default()
+        };
+        let x = PadState {
+            buttons: X,
+            ..PadState::default()
+        };
+        let xinput = [None, Some(x), None, None];
+        let mut assigned = [None; super::super::PADS];
         assert_eq!(
-            slots(Mode::Auto, none, &mut assigned, || vec![(2, physical)])[0],
-            Some(physical)
+            slots(Mode::Both, xinput, &mut assigned, &[(7, a), (8, b)]),
+            [Some(a), Some(x), Some(b), None]
         );
+        assert_eq!(choose(Mode::Both, 2), Choice::Both);
     }
 
     #[test]
@@ -926,17 +1020,25 @@ mod tests {
         let xinput = [None, Some(x), None, None];
         let mut assigned = [None; super::super::PADS];
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(7, a), (8, b)]),
+            slots(Mode::Both, xinput, &mut assigned, &[(7, a), (8, b)]),
             [Some(a), Some(x), Some(b), None]
         );
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(8, b)]),
+            slots(Mode::Both, xinput, &mut assigned, &[(8, b)]),
             [None, Some(x), Some(b), None]
         );
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(8, b), (9, a)]),
+            slots(Mode::Both, xinput, &mut assigned, &[(8, b), (9, a)]),
             [Some(a), Some(x), Some(b), None]
         );
+    }
+
+    #[test]
+    fn the_choice_labels_name_the_selected_source() {
+        assert_eq!(Choice::Off.label(), "off");
+        assert_eq!(Choice::Both.label(), "both");
+        assert_eq!(Choice::AutoHid.label(), "auto hid");
+        assert_eq!(Choice::AutoXinput.label(), "auto xinput");
     }
 
     #[test]
