@@ -490,6 +490,8 @@ fn argument_copies(first: &std::sync::Arc<crate::shadow::Shadow>) -> Vec<(u64, I
 #[derive(Default)]
 pub(crate) struct State {
     pipeline: usize,
+    /// `OMSetSampleMaskX`'s mask when it leaves samples out (`None`: all).
+    sample_mask: Option<u64>,
     /// View heap, sampler heap.
     heaps: [usize; 2],
     graphics: Vec<Root>,
@@ -666,6 +668,13 @@ static FRAME: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 #[cfg(feature = "diagnostics")]
 pub(crate) fn take_frame() -> Vec<String> {
     std::mem::take(&mut *FRAME.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Whether draws under the console's sample mask use the pixel shader that
+/// discards the pixels it leaves out (`VICTORY_SAMPLE_MASK=0`: not).
+fn sample_mask_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SAMPLE_MASK").is_none_or(|v| v != "0"))
 }
 
 /// The draws dropped since [`take_dropped`].
@@ -1381,6 +1390,22 @@ impl State {
         };
     }
 
+    /// `OMSetSampleMaskX(mask)`: the mask later draws are made under
+    /// ([`State::pixel_mask`]).
+    pub(crate) fn set_sample_mask(&mut self, mask: u64) {
+        self.sample_mask = (mask != u64::MAX).then_some(mask);
+    }
+
+    /// The pixels of each 2x2 quad the sample mask keeps, as the masked
+    /// pixel shaders read them (`victory_shader::emit::USER_PIXEL_MASK`):
+    /// bit `i` is sample 0 of pixel `i` (16 mask bits a pixel). `None` when
+    /// it keeps all four.
+    fn pixel_mask(&self) -> Option<u32> {
+        let mask = self.sample_mask?;
+        let pixels = (0..4).fold(0, |m, i| m | (((mask >> (16 * i)) & 1) as u32) << i);
+        (pixels != 0xf).then_some(pixels)
+    }
+
     pub(crate) fn set_pipeline(&mut self, pipeline: This) {
         self.rebound(OTHERS, self.pipeline != pipeline as usize);
         self.pipeline = pipeline as usize;
@@ -1687,6 +1712,9 @@ impl State {
         if kind == USER_MEMORY_BASE {
             return memory.map_or(0, |m| m.base);
         }
+        if kind == victory_shader::emit::USER_PIXEL_MASK {
+            return self.pixel_mask().unwrap_or(0xf);
+        }
         // All of every group, unless the dispatch says otherwise.
         if kind == victory_shader::emit::USER_DISPATCH_THREADS_X {
             return 0;
@@ -1810,7 +1838,14 @@ impl State {
         if crate::pipeline::is_skipped(self.pipeline as This) {
             return false;
         }
-        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+        // Under a sample mask: the pipeline whose pixel shader discards the
+        // pixels it leaves out, once made (the plain one meanwhile).
+        // (`VICTORY_SAMPLE_MASK=0`: the plain one always.)
+        let masked = self
+            .pixel_mask()
+            .filter(|_| sample_mask_on())
+            .and_then(|_| crate::pipeline::host_pipeline_masked(self.pipeline as This));
+        let Some(p) = masked.or_else(|| crate::pipeline::host_pipeline(self.pipeline as This)) else {
             return false;
         };
         if p.compute || p.mesh != mesh {
@@ -2170,6 +2205,21 @@ impl State {
                                 l.SetComputeRootUnorderedAccessView(param, m.faults);
                             } else {
                                 l.SetGraphicsRootUnorderedAccessView(param, m.faults);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if slot == victory_shader::emit::SLOT_SAMPLED {
+                    // Ours: where shaders mark the texture slots they read.
+                    if let Some(gpu) = crate::sampled::gpu() {
+                        // SAFETY: an open list; the buffer lives as long as
+                        // the process.
+                        unsafe {
+                            if compute {
+                                l.SetComputeRootUnorderedAccessView(param, gpu);
+                            } else {
+                                l.SetGraphicsRootUnorderedAccessView(param, gpu);
                             }
                         }
                     }
@@ -3219,7 +3269,9 @@ impl State {
         // drains; `VICTORY_TEXTURE_CATCHUP=0` keeps the plain budget.
         static CATCHUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let catchup = *CATCHUP.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_CATCHUP").is_none_or(|v| v != "0"));
-        let (per_frame, span) = if catchup && on_time >= 1024 { (per_frame * 3, span * 3) } else { (per_frame, span) };
+        let pressured = crate::residency::pressured();
+        let catchup_active = catchup && on_time >= 1024 && room && !pressured;
+        let (per_frame, span) = if catchup_active { (per_frame * 3, span * 3) } else { (per_frame, span) };
         // A run made early (`State::early_textures`) has a budget of its
         // own: its bytes on top of what the frame has spent so far.
         // (Not `most`: that is the longest wait between looks, used below.)
@@ -3236,7 +3288,7 @@ impl State {
         } else {
             crate::residency::prefetch_limit(
                 bytes_at_most,
-                crate::residency::pressured(),
+                pressured,
                 crate::residency::critical_commit(),
                 crate::residency::limited_host_ram(),
                 crate::texture::live_staging_bytes(),
@@ -3247,11 +3299,13 @@ impl State {
         // before a bake) within `VICTORY_TEXSPK_PASS_MS` together
         // ([`texspk_pass_ms`]).
         let frame_pass = !required && !baking && sync.is_none();
+        let vram_budget = memory.map(|[budget, ..]| budget);
         let span = match texspk_pass_ms() {
             Some(cap) if frame_pass => {
                 if PASS_FRAME.swap(frame, Ordering::Relaxed) != frame {
                     PASS_FRAME_NANOS.store(0, Ordering::Relaxed);
                 }
+                let cap = texspk_cap_ms(cap, vram_budget, room, pressured, catchup_active);
                 pass_span_left(span, cap, PASS_FRAME_NANOS.load(Ordering::Relaxed))
             }
             _ => span,
@@ -3770,6 +3824,9 @@ impl State {
             once!("a dispatch with a graphics pipeline");
             return;
         }
+        if self.sky_miss_left_out(p) {
+            return;
+        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             // A stage of the structure builder that cannot be bound is a
@@ -3816,6 +3873,34 @@ impl State {
         }
     }
 
+    /// Which surfaces a dispatch of the reflections' miss program (`CS_RayMiss`) is of: its first
+    /// root constant (`crate::ambient::MISS_OPAQUE`, `MISS_ALPHA`, then water's); `u32::MAX` if unknown.
+    fn miss_layer(&self, p: &HostPipeline) -> u32 {
+        p.stages
+            .first()
+            .map(|s| s.translated())
+            .and_then(|t| t.used.iter().find(|u| u.root == RootType::Constants))
+            .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
+                Some(Root::Constants(c)) => c.first().copied(),
+                _ => None,
+            })
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Whether this dispatch of `p` is the reflections' miss program for opaque or transparent
+    /// surfaces, which is left out (`VICTORY_RAYMISS_KEEP=1`: run, as before). Without the
+    /// ray-tracing structures nearly every ray the screen-space march does not resolve reaches it,
+    /// and it gives each the sky's light: on floors seen at a grazing angle, a white grain the
+    /// title's denoiser cannot smooth (play session 2026-11-27, the house's parquet). Left out,
+    /// those rays keep what the screen-space passes found. Water's are kept: without them its
+    /// reflections hold earlier frames' bytes.
+    fn sky_miss_left_out(&self, p: &HostPipeline) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !*KEEP.get_or_init(|| crate::switch::on("VICTORY_RAYMISS_KEEP"))
+            && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Miss)
+            && matches!(self.miss_layer(p), crate::ambient::MISS_OPAQUE | crate::ambient::MISS_ALPHA)
+    }
+
     /// The stand-in for the indirect light after a dispatch of `p`
     /// (`crate::ambient`). Whether it recorded anything.
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
@@ -3827,15 +3912,7 @@ impl State {
         // constant): water's reflections are left as they are (the depth
         // here is of what lies under it).
         let layer = match role {
-            Role::Miss => t
-                .used
-                .iter()
-                .find(|u| u.root == RootType::Constants)
-                .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
-                    Some(Root::Constants(c)) => c.first().copied(),
-                    _ => None,
-                })
-                .unwrap_or(u32::MAX),
+            Role::Miss => self.miss_layer(p),
             _ => 0,
         };
         // The alpha layer only with VICTORY_AMBIENT_SPECULAR_ALPHA=1: its pixels
@@ -5155,6 +5232,10 @@ impl State {
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
         };
+        if kind == DISPATCH && self.sky_miss_left_out(p) {
+            once!("reflections' miss program left out for opaque and transparent surfaces (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return false;
+        }
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed by the pipeline's geometry stage: the
@@ -5695,6 +5776,18 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
                 SHADER_RESOURCE
             };
             crate::list::ensure_state(list, *resource as This, state);
+            // `VICTORY_DUMP_READS=1`: textures shaders read are dumped with the targets too
+            // (a pass's input written in an earlier frame, which no pass of the frame writes).
+            #[cfg(feature = "diagnostics")]
+            {
+                static READS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                // Only textures the card writes (targets, depth, unordered access), not materials.
+                if *READS.get_or_init(|| crate::switch::on("VICTORY_DUMP_READS"))
+                    && crate::resource::host_copy(*resource as This).is_some_and(|t| t.flags() & 0x7 != 0)
+                {
+                    crate::capture::note_target(*resource as This);
+                }
+            }
             #[cfg(feature = "diagnostics")]
             if tracing::enabled!(tracing::Level::DEBUG)
                 && let Some(t) = crate::resource::host_resource(*resource as This)
@@ -5943,6 +6036,36 @@ fn pass_span_left(span: std::time::Duration, cap_ms: u64, spent_ns: u64) -> std:
     span.min(cap.saturating_sub(std::time::Duration::from_nanos(spent_ns)))
 }
 
+/// Effective per-frame texture pass cap in milliseconds from the configured
+/// `VICTORY_TEXSPK_PASS_MS` baseline.
+///
+/// Cards with > 12 GiB VRAM and free room get twice the baseline cap (capped
+/// at 1000 ms) so larger staging budgets can drain, and an active catch-up
+/// burst (`on_time >= 1024`, `room`, not pressured) triples the baseline cap
+/// instead of being clamped back down to the calm-frame cap. Cards at
+/// `<= 12 GiB`, full cards (`!room`), or pressured host RAM keep the baseline
+/// cap.
+fn texspk_cap_ms(
+    base_cap_ms: u64,
+    vram_budget: Option<u64>,
+    room: bool,
+    pressured: bool,
+    catchup_active: bool,
+) -> u64 {
+    const GIB: u64 = 1 << 30;
+    if !room || pressured {
+        return base_cap_ms;
+    }
+    let scaled = if catchup_active {
+        base_cap_ms.saturating_mul(3)
+    } else if vram_budget.is_some_and(|b| b > 12 * GIB) {
+        base_cap_ms.saturating_mul(2)
+    } else {
+        base_cap_ms
+    };
+    scaled.min(1000)
+}
+
 /// Per-frame texture staging byte budget scaled from the adapter's local VRAM
 /// budget (`None` keeps the 192 MiB 12 GiB baseline).
 fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
@@ -5969,6 +6092,23 @@ mod tests {
         assert_eq!(pass_span_left(ms(4), 8, 0), ms(4));
         assert_eq!(pass_span_left(ms(16), 8, 5_000_000), ms(3));
         assert_eq!(pass_span_left(ms(16), 8, 9_000_000), Duration::ZERO);
+    }
+
+    #[test]
+    fn texspk_cap_scales_with_vram_and_catchup() {
+        use super::texspk_cap_ms;
+        const GIB: u64 = 1 << 30;
+        // 12 GiB baseline keeps 8 ms when calm and scales to 24 ms on catchup.
+        assert_eq!(texspk_cap_ms(8, Some(12 * GIB), true, false, false), 8);
+        assert_eq!(texspk_cap_ms(8, Some(12 * GIB), true, false, true), 24);
+        // >12 GiB (e.g. 16 GiB RTX 5080) with room doubles calm cap to 16 ms, 24 ms on catchup.
+        assert_eq!(texspk_cap_ms(8, Some(16 * GIB), true, false, false), 16);
+        assert_eq!(texspk_cap_ms(8, Some(16 * GIB), true, false, true), 24);
+        // Full card or host-RAM pressure never expands the cap.
+        assert_eq!(texspk_cap_ms(8, Some(16 * GIB), false, false, true), 8);
+        assert_eq!(texspk_cap_ms(8, Some(16 * GIB), true, true, true), 8);
+        // Clamped at 1000 ms.
+        assert_eq!(texspk_cap_ms(600, Some(16 * GIB), true, false, true), 1000);
     }
 
     #[test]

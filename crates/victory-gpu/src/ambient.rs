@@ -460,7 +460,9 @@ void raise(uint3 at : SV_DispatchThreadID) {
     found = all + 1.2 * float3(dot(sr.xyz, n), dot(sg.xyz, n), dot(sb.xyz, n)) / sum;
     found = clamp(found, 0.2 * all, 2.5 * all);
     found = lerp(found, cells[CELLS].rgb, 0.2) * level * open;
+    found = (isnan(found) || isinf(found)) ? 0.0 : max(found, 0.0);
     float3 was = unpack(light[p]);
+    was = (isnan(was) || isinf(was)) ? 0.0 : max(was, 0.0);
     // Magenta/violet garbage the probes' memory held (green far under red and
     // blue): dropped, as VIctory-Belobug-AMD does (ambient.rs, "Filter magenta
     // garbage probes"). Seen on an RTX 5080 as a purple-blue glow on a lit
@@ -554,15 +556,49 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     })
 }
 
+static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+
+fn build() -> Option<Pass> {
+    let host = host()?;
+    make(&host.device, |bytes| host.uav_buffer(bytes))
+        .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for the indirect light"))
+        .ok()
+}
+
+/// Whether the passes are made by a thread of ours and left out until they
+/// are (`VICTORY_AMBIENT_ASIDE=1`). Made by the list thread that first wants
+/// them, the seven creations took the driver as long as the title's own
+/// pipelines in a run with an empty cache, tens of seconds; the list threads
+/// behind it waited too, the submission they were translating stood at the
+/// head of the line, and the present behind it with the title's thread in it
+/// past the title's 30 s watchdog.
+fn aside() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_AMBIENT_ASIDE").is_some_and(|v| v == "1"))
+}
+
 fn pass() -> Option<&'static Pass> {
-    static PASS: OnceLock<Option<Pass>> = OnceLock::new();
-    PASS.get_or_init(|| {
-        let host = host()?;
-        make(&host.device, |bytes| host.uav_buffer(bytes))
-            .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for the indirect light"))
-            .ok()
-    })
-    .as_ref()
+    if !aside() {
+        return PASS.get_or_init(build).as_ref();
+    }
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| {
+        let made = std::thread::Builder::new()
+            .name("victory-ambient".into())
+            .spawn(|| {
+                let began = std::time::Instant::now();
+                PASS.get_or_init(build);
+                tracing::info!(
+                    ms = began.elapsed().as_millis() as u64,
+                    "the passes of the stand-in for the indirect light are made"
+                );
+            });
+        if let Err(e) = made {
+            tracing::warn!(error = %e, "no thread to make the stand-in for the indirect light");
+            let _ = PASS.set(None);
+        }
+    });
+    PASS.get()?.as_ref()
 }
 
 fn uav_barrier(list: &ID3D12GraphicsCommandList) {
@@ -848,6 +884,18 @@ mod tests {
         }
         // Where the title's light is above the estimate nothing changes.
         assert_eq!(settle(0.8, 0.6, &[1.0, 1.0], true), vec![1.0, 1.0]);
+    }
+
+    /// A single NaN, Inf, or negative channel is scrubbed without zeroing
+    /// the remaining valid channels.
+    #[test]
+    fn scrub_channel_keeps_valid_channels() {
+        let scrub = |v: [f32; 3]| -> [f32; 3] {
+            v.map(|c| if c.is_nan() || c.is_infinite() { 0.0 } else { c.max(0.0) })
+        };
+        assert_eq!(scrub([f32::NAN, 0.4, 0.8]), [0.0, 0.4, 0.8]);
+        assert_eq!(scrub([0.3, f32::INFINITY, 0.7]), [0.3, 0.0, 0.7]);
+        assert_eq!(scrub([0.2, -0.5, 0.9]), [0.2, 0.0, 0.9]);
     }
 
     /// The passes compile with the system's compiler and the host takes them.

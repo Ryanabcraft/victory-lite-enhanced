@@ -61,6 +61,15 @@ pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 pub const SLOT_MEMORY: u8 = 254;
 /// See [`SLOT_MEMORY`].
 pub const SLOT_FAULTS: u8 = 253;
+/// With `VICTORY_SAMPLED_MARKS=1`: the root UAV `u<SLOT_SAMPLED>` in
+/// [`ROOT_CBV_SPACE`], one bit per view heap slot ([`SAMPLED_MARKS`]
+/// dwords), set by every texture read or sample through a slot picked from
+/// the heap. The host reads from it which of the textures shaders pick by
+/// index they use.
+pub const SLOT_SAMPLED: u8 = 251;
+/// Dwords of the [`SLOT_SAMPLED`] buffer: a bit for each of 2^22 slots
+/// (the largest host view heap, raw twins included).
+pub const SAMPLED_MARKS: u32 = 1 << 17;
 /// Entries of the [`SLOT_MEMORY`] directory: title addresses below 128 GiB.
 pub const MEMORY_PAGES: u32 = 1 << 21;
 /// In a directory entry's first dword: shaders do not store there by address
@@ -99,6 +108,13 @@ pub const USER_ROOT_ADDRESS: u32 = 0x104;
 /// the group's width. Asked for by the structure builder's programs
 /// ([`crate::spill::is_spilled`]).
 pub const USER_DISPATCH_THREADS_X: u32 = 0x106;
+/// `RootType::Other` code of a user-data dword the host sets at a draw of a
+/// pixel program translated for the console's sample mask
+/// ([`super::with_pixel_mask`]): bit `i` set when pixel `i` of each 2x2 quad
+/// is drawn (`i` = x & 1 | (y & 1) << 1 in render-target pixels). The
+/// console's `OMSetSampleMaskX` gives 16 sample bits a pixel; a host target of
+/// one sample keeps a pixel when its sample 0 bit is set.
+pub const USER_PIXEL_MASK: u32 = 0x108;
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {

@@ -3251,7 +3251,7 @@ impl HostHeap {
         raws: &std::collections::HashSet<usize>,
         frame: u64,
         cutoff: u64,
-    ) -> Vec<(u32, usize, bool, bool)> {
+    ) -> Vec<(u32, usize, bool, bool, bool)> {
         self.kept
             .iter()
             .enumerate()
@@ -3263,11 +3263,23 @@ impl HostHeap {
                 };
                 raws.contains(&raw).then(|| {
                     let i = i as u32;
-                    let ok = i < self.count && !self.sampler && self.tabled_lately(i, frame);
-                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame))
+                    let title = i < self.count && !self.sampler;
+                    let ok = title && tabled_out() && self.tabled_stamp(i) != 0;
+                    // The fifth: a title slot shaders pick by index (no
+                    // table showed it lately).
+                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame), title && !ok)
                 })
             })
             .collect()
+    }
+
+    /// Title slot `index`, picked by index, was put back to null by slot
+    /// eviction and a shader has read it since (`crate::sampled`): it is
+    /// queued as a title write now is, so that the pass over textures
+    /// picked by index makes its texture and the slot again.
+    pub(crate) fn texture_slot_sampled_again(&self, index: u32) {
+        let frame = crate::frame::current();
+        self.queue(super::queue_site::WRITE).written(index, frame, 0, false);
     }
 
     /// Title slot `index` goes back to null at once, its host copy about to
@@ -3306,14 +3318,17 @@ impl HostHeap {
         if key == 0 {
             return;
         }
-        match view_at(key as u32, (key >> 32) as u32) {
-            Some(view) => null_for(&view, self.at(index)),
-            None => null_view(self.at(index)),
-        }
+        let kept = match view_at(key as u32, (key >> 32) as u32) {
+            Some(view) => neutral_for(&view, self.at(index)),
+            None => {
+                null_view(self.at(index));
+                None
+            }
+        };
         self.put(index);
         self.clear_twin(index);
         self.write_stride(index, 0);
-        self.keep(index, None);
+        self.keep(index, kept);
     }
 
     /// The slots [`HostHeap::note_buffer`] found stale for slot `index`, with
@@ -3628,13 +3643,15 @@ impl HostHeap {
     /// host cannot.
     pub(crate) fn make_at(&self, index: u32, view: &View) {
         let kept = make_twinned(view, self.at(index), self.twin(index));
-        if kept.is_none() {
-            null_for(view, self.at(index));
-        }
+        let stand_in = if kept.is_none() {
+            neutral_for(view, self.at(index))
+        } else {
+            None
+        };
         self.put(index);
         self.twin_made(index, kept.is_some() && twinned(view));
         self.write_stride(index, if kept.is_some() { view_stride_word(view) } else { 0 });
-        self.keep(index, kept.flatten());
+        self.keep(index, kept.flatten().or(stand_in));
     }
 
     /// Makes slot `index` (a dynamic one) the view the record `words` names,
@@ -4200,14 +4217,16 @@ impl HostHeap {
             } else {
                 make_twinned(&view, self.at(index), self.twin(index))
             };
-            if kept.is_none() && !self.sampler {
-                null_for(&view, self.at(index));
-            }
+            let stand_in = if kept.is_none() && !self.sampler {
+                neutral_for(&view, self.at(index))
+            } else {
+                None
+            };
             if kept.is_some() || !self.sampler {
                 self.put(index);
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
-            self.keep(index, kept.flatten());
+            self.keep(index, kept.flatten().or(stand_in));
             self.quick_is(index, if later { 0 } else { key });
             drop(held);
             self.unmake_stale(index, stale);

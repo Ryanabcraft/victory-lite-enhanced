@@ -267,8 +267,10 @@ static PRESENT_HOOKED: AtomicBool = AtomicBool::new(false);
 /// between frames, one caller at a time.
 #[derive(Default)]
 struct Calls {
-    /// Optimal render sizes by output size and mode.
-    optimal: Vec<([u32; 2], u32, Option<[u32; 2]>)>,
+    /// What DLSS answered by output size and mode: the optimal render size and the
+    /// mode's minimum and maximum (none where it answered no size). Which size a scene
+    /// gets is decided from these each frame, with that frame's render size.
+    optimal: Vec<([u32; 2], u32, Option<[[u32; 2]; 3]>)>,
     /// The mode, sizes and preset the last options named.
     last: Option<(u32, [u32; 2], [u32; 2])>,
     /// Frame generation: on, the frames for each rendered one last asked of it (0 off), and
@@ -300,6 +302,10 @@ static FG_ON: AtomicU64 = AtomicU64::new(0);
 static FG_OFF: AtomicU64 = AtomicU64::new(0);
 static FG_SHOWN: AtomicU64 = AtomicU64::new(0);
 static EVALUATED_ALL: AtomicU64 = AtomicU64::new(0);
+/// Upscalings recorded with the card's memory past its budget, since the last
+/// frame-rate line and in all.
+static OVER_BUDGET: AtomicU64 = AtomicU64::new(0);
+static OVER_BUDGET_ALL: AtomicU64 = AtomicU64::new(0);
 static FG_STATUS: AtomicU32 = AtomicU32::new(0);
 /// Presents with frame generation on, and frames it showed, in all.
 static FG_ON_ALL: AtomicU64 = AtomicU64::new(0);
@@ -590,6 +596,21 @@ pub fn serving() -> bool {
 
 /// Whether DLSS is to take the title's upscale dispatches (`VICTORY_DLSS=1`
 /// and Streamline loaded).
+/// The last frame DLSS upscaled: its mode, the scene's size, the output's,
+/// the preset and when (for the F3 panel).
+static LAST_UPSCALE: std::sync::Mutex<Option<(u32, [u32; 2], [u32; 2], u32, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// What DLSS upscaled in the last two seconds: the mode's name, the scene's
+/// size, the output's and the preset's letter (`None` for the default).
+pub(crate) fn upscaled_lately() -> Option<(&'static str, [u32; 2], [u32; 2], Option<char>)> {
+    let last = *LAST_UPSCALE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mode, render, output, preset, at) = last?;
+    (at.elapsed() < std::time::Duration::from_secs(2)).then(|| {
+        let letter = (preset > 0 && preset <= 26).then(|| char::from(b'A' + (preset - 1) as u8));
+        (plan::sl_mode_name(mode), render, output, letter)
+    })
+}
+
 pub fn upscaling() -> bool {
     PLAN.get().is_some_and(|p| p.dlss)
 }
@@ -1011,6 +1032,15 @@ fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
     crate::external::output_written(up.resources[OUTPUT].0);
     EVALUATED.fetch_add(1, Relaxed);
     let all = EVALUATED_ALL.fetch_add(1, Relaxed) + 1;
+    if recorded.over_budget {
+        OVER_BUDGET.fetch_add(1, Relaxed);
+        if OVER_BUDGET_ALL.fetch_add(1, Relaxed) == 0 {
+            tracing::warn!(
+                id,
+                "DLSS: Streamline recorded an upscaling with the card's memory past its budget (warning: out of VRAM, 39): DLSS goes on, and the frame-rate lines count them. Frame generation with fewer frames, or a smaller DLSS mode, leaves the card room"
+            );
+        }
+    }
     if all == 1 || recorded.changed {
         tracing::info!(
             render = ?camera.render,
@@ -1060,6 +1090,30 @@ struct Recorded {
     changed: bool,
     jitter: [f32; 2],
     mvec_scale: [f32; 2],
+    /// Recorded with the card's memory past its budget ([`evaluated`]).
+    over_budget: bool,
+}
+
+/// Streamline's "warning: out of VRAM" (`sl::Result::eWarnOutOfVRAM`).
+const OUT_OF_VRAM: i32 = 39;
+
+/// Whether an evaluation that `slEvaluateFeature` returned `code` for is in
+/// the list: `Some(false)` for ok, `Some(true)` for [`OUT_OF_VRAM`], `None`
+/// for an error. 39 is a warning: Streamline asks for the card's memory
+/// budget only once the evaluation went through, and turns only an ok into
+/// it (`slEvaluateFeatureInternal`, in sl.common's `commonInterface.cpp`).
+/// Taken as a failure, the evaluation ran all the same, but the title's state
+/// was not set again after it ([`crate::list::external`] replays it only for
+/// work that recorded): the rest of the title's list ran on the pipeline,
+/// root signature and heaps Streamline's passes left, which manual hooking
+/// leaves to us to restore. Nor was the output told as written. #788: an
+/// RTX 5060 8 GB, 281 upscalings by DLSS, then 6,985 in a row with 39.
+fn evaluated(code: i32) -> Option<bool> {
+    match code {
+        0 => Some(false),
+        OUT_OF_VRAM => Some(true),
+        _ => None,
+    }
 }
 
 /// The DLSS evaluation of `textures` recorded into the open command list
@@ -1081,18 +1135,45 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
         spent(T_UPSCALE_LOCK, began);
     }
     let output = camera.output;
-    let optimal = |calls: &mut Calls, mode: u32| -> Option<[u32; 2]> {
-        if let Some(&(_, _, size)) = calls.optimal.iter().find(|(o, m, _)| *o == output && *m == mode) {
-            return size;
+    let answered = |calls: &mut Calls, mode: u32| -> Option<[[u32; 2]; 3]> {
+        if let Some(&(_, _, sizes)) = calls.optimal.iter().find(|(o, m, _)| *o == output && *m == mode) {
+            return sizes;
         }
         let options = abi::DlssOptions::new(mode, output, plan.asked.preset);
         let mut settings = abi::DlssOptimalSettings::default();
         // SAFETY: filled options and a structure to fill.
         let code = unsafe { optimal_of(&options, &mut settings) };
-        let size = (code == 0 && settings.optimal_render_width > 0)
-            .then_some([settings.optimal_render_width, settings.optimal_render_height]);
-        calls.optimal.push((output, mode, size));
-        size
+        let sizes = (code == 0 && settings.optimal_render_width > 0).then_some([
+            [settings.optimal_render_width, settings.optimal_render_height],
+            [settings.render_width_min, settings.render_height_min],
+            [settings.render_width_max, settings.render_height_max],
+        ]);
+        calls.optimal.push((output, mode, sizes));
+        sizes
+    };
+    // A driver-side DLSS override (NVIDIA App) answers every mode with its own optimal
+    // size (960x540 for 1080p on an RTX 3060 here), so a 1280x720 scene fit none and every
+    // upscaling was dropped (a black picture). DLSS takes any render between the mode's
+    // minimum and maximum: where the optimal size is smaller than the scene but the range
+    // holds it, the mode is offered at its maximum. `VICTORY_DLSS_RANGE=0`: as before.
+    // Decided here, not cached: the same output and mode see other render sizes.
+    let range = std::env::var_os("VICTORY_DLSS_RANGE").is_none_or(|v| v != "0");
+    let render = camera.render;
+    let optimal = |calls: &mut Calls, mode: u32| -> Option<[u32; 2]> {
+        let [opt, min, max] = answered(calls, mode)?;
+        let smaller = opt[0] < render[0] || opt[1] < render[1];
+        let held = min[0] <= render[0] && min[1] <= render[1] && max[0] >= render[0] && max[1] >= render[1];
+        if range && smaller && held {
+            once!(
+                info,
+                ?render,
+                optimal = ?opt,
+                ?max,
+                "DLSS: the scene is larger than the optimal size (a driver override?); offered at the mode's maximum"
+            );
+            return Some(max);
+        }
+        Some(opt)
     };
     let sizes: Vec<(u32, Option<[u32; 2]>)> = plan::MODES.iter().map(|&m| (m, optimal(&mut calls, m))).collect();
     let optimal_of_mode = |m: u32| sizes.iter().find(|s| s.0 == m).and_then(|s| s.1);
@@ -1110,6 +1191,7 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
     }
     let changed = calls.last != Some((mode, camera.render, output));
     calls.last = Some((mode, camera.render, output));
+    *LAST_UPSCALE.lock().unwrap_or_else(|e| e.into_inner()) = Some((mode, camera.render, output, plan.asked.preset, std::time::Instant::now()));
     let token = frame_token(sl, id as u32).ok_or("no frame token")?;
     let constants = camera.constants(plan.asked.jitter, plan.asked.mvec);
     // SAFETY: constants for this frame and viewport.
@@ -1139,13 +1221,20 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
     inputs.extend(tags.iter_mut().map(|t| std::ptr::from_ref(&t.base)));
     // SAFETY: an open command list; inputs that live through the call.
     let code = unsafe { (sl.evaluate_feature)(abi::FEATURE_DLSS, token, inputs.as_ptr(), inputs.len() as u32, list) };
-    if code != 0 {
+    let Some(over_budget) = evaluated(code) else {
         return Err(format!("slEvaluateFeature: {} ({code})", abi::result_name(code)));
-    }
+    };
     if let Some(began) = began {
         spent(T_UPSCALE, began);
     }
-    Ok(Recorded { mode, optimal: optimal_of_mode(mode), changed, jitter: constants.jitter_offset, mvec_scale: constants.mvec_scale })
+    Ok(Recorded {
+        mode,
+        optimal: optimal_of_mode(mode),
+        changed,
+        jitter: constants.jitter_offset,
+        mvec_scale: constants.mvec_scale,
+        over_budget,
+    })
 }
 
 /// The title's FidelityFX upscaler `context` is destroyed: what DLSS made
@@ -1527,8 +1616,9 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         // `VICTORY_FRAMEGEN_X=2..6`: frames shown for each one rendered (2 unless set), no more
         // than this card and driver generate (the state says how many: 5 on an RTX 50).
         let mut generated = wanted.max(2) - 1;
-        if on
-            && generated > 1
+        // Off too: Streamline refuses an off with more frames than the card makes ("invalid state"), and
+        // it was asked again at every present (711 times in a run with the menu's 4X on an RTX 40).
+        if generated > 1
             && let Some(get_state) = functions.dlssg_get_state
         {
             let mut state = abi::DlssgState::default();
@@ -1993,6 +2083,15 @@ fn texture(
     made.ok_or_else(windows::core::Error::empty)
 }
 
+/// The end of the DLSS line for the upscalings recorded with the card's
+/// memory past its budget, per frame: nothing while there were none.
+fn past_budget(count: u64, frames: f64) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!("; {:.2} of them with the card's memory past its budget", count as f64 / frames)
+}
+
 /// For the frame-rate line.
 pub(crate) fn line(frames: f64) {
     if let Some((on, off, failed, hudless)) = fsr::line_counts() {
@@ -2001,15 +2100,16 @@ pub(crate) fn line(frames: f64) {
         );
     }
     let Some(plan) = PLAN.get() else { return };
-    let [done, failed, forwarded, on, off, shown] =
-        [&EVALUATED, &FAILED, &FORWARDED, &FG_ON, &FG_OFF, &FG_SHOWN].map(|c| c.swap(0, Relaxed));
+    let [done, failed, forwarded, on, off, shown, over_budget] =
+        [&EVALUATED, &FAILED, &FORWARDED, &FG_ON, &FG_OFF, &FG_SHOWN, &OVER_BUDGET].map(|c| c.swap(0, Relaxed));
     if plan.dlss || forwarded > 0 {
         tracing::info!(
-            "DLSS per frame: {:.2} upscalings by DLSS, {:.2} failed, {:.2} left to the title's FidelityFX ({} by DLSS so far)",
+            "DLSS per frame: {:.2} upscalings by DLSS, {:.2} failed, {:.2} left to the title's FidelityFX ({} by DLSS so far){}",
             done as f64 / frames,
             failed as f64 / frames,
             forwarded as f64 / frames,
-            EVALUATED_ALL.load(Relaxed)
+            EVALUATED_ALL.load(Relaxed),
+            past_budget(over_budget, frames)
         );
     }
     if plan.framegen {
@@ -2044,5 +2144,22 @@ pub(crate) fn line(frames: f64) {
                 "DLSS Frame Generation, colour without the interface, last ten lines: {copies} copies in front of the title's interface composite, {tagged} presents tagged with one, {missing} presents with frame generation on had none; {composites} interface composite draws into a presented texture ({again} after a copy in their list), {others} draws of other pipelines into one"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OUT_OF_VRAM, abi, evaluated, past_budget};
+
+    #[test]
+    fn an_upscaling_with_the_card_past_its_budget_is_recorded() {
+        assert_eq!(abi::result_name(OUT_OF_VRAM), "warning: out of VRAM");
+        assert_eq!(evaluated(0), Some(false));
+        assert_eq!(evaluated(OUT_OF_VRAM), Some(true));
+        for code in [15, 20, 25] {
+            assert_eq!(evaluated(code), None, "{}", abi::result_name(code));
+        }
+        assert_eq!(past_budget(0, 15.0), "");
+        assert_eq!(past_budget(15, 15.0), "; 1.00 of them with the card's memory past its budget");
     }
 }

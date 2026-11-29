@@ -114,16 +114,24 @@ if errorlevel 1 (
 )
 del "%TEMP%\victory-save-list.txt" >nul 2>nul
 
-rem Tambem deixa o ZIP na pasta Saves do jogo, para o F1 IMPORT SAVE achar.
+rem Opcional: deixa o ZIP na pasta Saves do jogo, para reimportar pelo F1 depois.
 if defined VICTORY_GAME_DIR (
   if exist "%VICTORY_GAME_DIR%" (
     mkdir "%VICTORY_GAME_DIR%\Saves" >nul 2>&1
     copy /Y "%ZIP%" "%VICTORY_GAME_DIR%\Saves\savegame.zip" >nul 2>&1
   )
 ) else (
-  if exist "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK" (
-    mkdir "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\Saves" >nul 2>&1
-    copy /Y "%ZIP%" "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\Saves\savegame.zip" >nul 2>&1
+  set "GAMEDIR=%~dp0..\GTA6.Xbox.v1.0.2.1-CYBERLEEK"
+  if not exist "!GAMEDIR!\game_scarlett_master.exe" set "GAMEDIR="
+  if not defined GAMEDIR if exist "%~dp0game-path.txt" (
+    set "SAVED="
+    set /p SAVED=<"%~dp0game-path.txt"
+    set "SAVED=!SAVED:"=!"
+    if exist "!SAVED!" for %%f in ("!SAVED!") do set "GAMEDIR=%%~dpf."
+  )
+  if defined GAMEDIR (
+    mkdir "!GAMEDIR!\Saves" >nul 2>&1
+    copy /Y "%ZIP%" "!GAMEDIR!\Saves\savegame.zip" >nul 2>&1
   )
 )
 

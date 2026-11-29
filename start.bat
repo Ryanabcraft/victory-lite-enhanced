@@ -23,7 +23,6 @@ set "GAME="
 if defined VICTORY_GAME_DIR if exist "%VICTORY_GAME_DIR%\game_scarlett_master.exe" set "GAME=%VICTORY_GAME_DIR%\game_scarlett_master.exe"
 if not defined GAME if exist "%REPO%..\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe" set "GAME=%REPO%..\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe"
 if not defined GAME if exist "%REPO%game_scarlett_master.exe" set "GAME=%REPO%game_scarlett_master.exe"
-if not defined GAME if exist "D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe" set "GAME=D:\Jogos\GTAVI\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe"
 if not defined GAME if exist "%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe" set "GAME=%USERPROFILE%\Downloads\GTA6\game_scarlett_master.exe"
 if not defined GAME if exist "%REPO%game-path.txt" (
   set "SAVED="
@@ -133,13 +132,15 @@ set "VICTORY_WIDE_BACK=1"
 set "VICTORY_CARD_REHASH_RUNS=1"
 set "VICTORY_JOIN_COPIES=1"
 set "VICTORY_CARD_STEPS=2"
-set "VICTORY_CARD_AWAKE=1"
+rem Not VICTORY_CARD_AWAKE (a compute job between submissions): slower in the game (#771). Set VICTORY_CARD_AWAKE=1 to turn it on.
 set "VICTORY_CARD_BUFFERS_MIN_KB=64"
 set "VICTORY_INDIRECT_WINDOW=1"
 set "VICTORY_INDIRECT_BATCH=2"
 set "VICTORY_UPLOAD_AHEAD=1"
 set "VICTORY_SHOW_AFTER=1"
 set "VICTORY_MAP_THREADS=1"
+set "VICTORY_WIDE_THREADS=4"
+set "VICTORY_SECTION_MB=2"
 set "VICTORY_WC_NO_BACK=1"
 set "VICTORY_WC_NO_BACK_MIN_KB=1024"
 set "VICTORY_SOFT_VIEWS=copies"
@@ -161,7 +162,7 @@ set "VICTORY_SYNC_FINE=1"
 set "VICTORY_HEAP_SYNC_AT_SUBMIT=1"
 set "VICTORY_AMBIENT=0.8"
 set "VICTORY_AMBIENT_AIR=1.5"
-set "VICTORY_AMBIENT_SPECULAR=1"
+rem VICTORY_AMBIENT_SPECULAR off: its stand-in reflections took garbage colours (2026-11-28); F1 turns it on.
 set "VICTORY_EARLY_DEPTH=1"
 set "VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298"
 set "VICTORY_PIPELINE_BOOK=1"
@@ -176,6 +177,9 @@ if /i "%~1"=="-check" (
   echo Verificacao OK. Jogo nao foi aberto.
   exit /b 0
 )
+echo.
+echo Aquecendo pipelines usados ...
+"%RUNNER%" warm --used
 echo.
 echo Abrindo o jogo ...
 echo.

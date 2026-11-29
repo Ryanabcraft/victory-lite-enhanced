@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F3};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F2, VK_F3, VK_F7, VK_F8};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use super::font::{colours, glyph};
@@ -62,6 +62,29 @@ fn pressed() -> bool {
     process == std::process::id()
 }
 
+/// F8 or F7 was pressed since the last call, with one of our windows in
+/// front: the flush it asks for (`crate::resource::ask_flush`).
+fn flush_pressed() -> Option<u8> {
+    static DOWN: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+    let mut asked = None;
+    let keys = [
+        (VK_F8, crate::resource::FLUSH_SOFT),
+        (VK_F7, crate::resource::FLUSH_HARD),
+    ];
+    for (was, (key, kind)) in DOWN.iter().zip(keys) {
+        // SAFETY: a plain query.
+        let down = unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        if !was.swap(down, Ordering::Relaxed) && down {
+            asked = Some(kind);
+        }
+    }
+    let kind = asked?;
+    let mut process = 0;
+    // SAFETY: plain queries; room for the answer.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    (process == std::process::id()).then_some(kind)
+}
+
 /// The box's size in pixels, a dot being `scale` of them each way.
 const fn size(scale: u32) -> (u32, u32) {
     ((COLUMNS * CELL.0 + 2 * RIM) * scale, (LINES * CELL.1 + 2 * RIM) * scale)
@@ -73,12 +96,12 @@ fn scale(height: u32) -> u32 {
     (height / 540).max(1)
 }
 
-/// Whether a dot of the picture of `lines` is white.
-fn lit(lines: &[String], x: u32, y: u32) -> bool {
+/// Whether a dot of the picture of `lines` in a box of `columns` is white.
+fn lit(lines: &[String], x: u32, y: u32, columns: u32) -> bool {
     let (Some(x), Some(y)) = (x.checked_sub(RIM), y.checked_sub(RIM)) else {
         return false;
     };
-    if x % CELL.0 >= GLYPH.0 || y % CELL.1 >= GLYPH.1 || x / CELL.0 >= COLUMNS {
+    if x % CELL.0 >= GLYPH.0 || y % CELL.1 >= GLYPH.1 || x / CELL.0 >= columns {
         return false;
     }
     let Some(&c) = lines.get((y / CELL.1) as usize).and_then(|l| l.as_bytes().get((x / CELL.0) as usize)) else {
@@ -87,15 +110,16 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
     (glyph(c.to_ascii_uppercase())[(y % CELL.1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
 }
 
-/// The box as rows of `pitch` bytes.
-fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
-    let (width, height) = size(scale);
+/// A box of `columns` by `rows` as rows of `pitch` bytes.
+fn painted(lines: &[String], scale: u32, (columns, rows): (u32, u32), colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
+    let width = (columns * CELL.0 + 2 * RIM) * scale;
+    let height = (rows * CELL.1 + 2 * RIM) * scale;
     let bytes = colours[0].len();
     let mut out = vec![0; pitch * height as usize];
     for y in 0..height / scale {
         let top = pitch * (y * scale) as usize;
         for x in 0..width / scale {
-            let colour = colours[usize::from(lit(lines, x, y))];
+            let colour = colours[usize::from(lit(lines, x, y, columns))];
             for i in 0..scale {
                 let at = top + (x * scale + i) as usize * bytes;
                 out[at..at + bytes].copy_from_slice(colour);
@@ -171,29 +195,46 @@ fn generated(fps: f64, per: u32) -> String {
     }
 }
 
+/// The upscaling line: DLSS's mode and preset, or that the title's own
+/// upscaling runs.
+fn upscaler(dlss: Option<(&str, Option<char>)>) -> String {
+    match dlss {
+        Some((mode, Some(preset))) => format!("DLSS {mode}  PRESET {preset}").to_uppercase(),
+        Some((mode, None)) => format!("DLSS {mode}").to_uppercase(),
+        None => "DLSS OFF  THE TITLE UPSCALES".to_owned(),
+    }
+}
+
 /// The text. `c`: [`Counters`] per frame, `ms` a frame's time, `worst` the
-/// longest frame's, `cost` what this takes of a frame, in microseconds.
-fn text(c: &[f64; COUNTERS], ms: f64, worst: f64, cost: f64, host: &Host) -> Vec<String> {
+/// longest frame's, `output` the picture's size.
+fn text(c: &[f64; COUNTERS], ms: f64, worst: f64, output: (u32, u32), host: &Host) -> Vec<String> {
     let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-    let (working, private) = process_memory();
+    let (_, private) = process_memory();
     let [budget, used, _, shared] = host.video_memory().unwrap_or_default();
     let idle = (c[1] / 1e3).min(ms);
     let fps = 1e3 / ms.max(0.001);
+    let console = match crate::console::current() {
+        crate::console::Console::SeriesS => "SERIES S",
+        crate::console::Console::SeriesX => "SERIES X",
+    };
+    let dlss = crate::streamline::upscaled_lately();
+    let size = |[w, h]: [u32; 2]| format!("{w}X{h}");
+    let picture = match dlss {
+        Some((_, scene, out, _)) => format!("SCENE {}  OUTPUT {}", size(scene), size(out)),
+        None => format!("OUTPUT {}", size([output.0, output.1])),
+    };
+    let rays = if std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1") { "RAY TRACING ON" } else { "RAY TRACING OFF" };
     vec![
         format!("FPS {fps:.1}  FRAME {ms:.1} MS  LONGEST {worst:.0}"),
+        format!("{console}  BUILD {}", env!("VICTORY_BUILD")).to_uppercase(),
+        picture,
+        upscaler(dlss.map(|(mode, _, _, preset)| (mode, preset))),
         generated(fps, crate::streamline::shown_per_frame()),
+        rays.to_owned(),
+        format!("GPU BUSY {:.1} MS  WAITS FOR GPU {:.1}", ms - idle, c[3] / 1e3),
         format!("DRAWS {:.0}  DROPPED {:.0}", c[10], c[8]),
-        format!("SUBMIT BUSY {:.1}  WAITS FOR GPU {:.1}", c[0] / 1e3, c[3] / 1e3),
-        format!("GPU BUSY {:.1}  IDLE BEHIND US {:.1}", ms - idle, c[2] / 1e3),
-        if cfg!(feature = "diagnostics") {
-            format!("RECORDING {:.0} MS  COPY BACK {:.1}", c[9] / 1e6, c[5] / 1e3)
-        } else {
-            format!("COPY BACK {:.1} MS", c[5] / 1e3)
-        },
-        format!("MB UP {:.0}  TEXTURES {:.0}  BACK {:.0}", c[7] / 1e6, c[4] / 1e6, c[6] / 1e6),
-        format!("RAM {:.1} GB  IN MEMORY {:.1}", gb(private), gb(working)),
+        format!("RAM {:.1} GB", gb(private)),
         format!("VRAM {:.1}/{:.1} GB  SHARED {:.1}", gb(used), gb(budget), gb(shared)),
-        format!("THIS PANEL {:.0} US A FRAME", cost),
     ]
 }
 
@@ -201,6 +242,7 @@ fn text(c: &[f64; COUNTERS], ms: f64, worst: f64, cost: f64, host: &Host) -> Vec
 struct Buffers {
     format: DXGI_FORMAT,
     scale: u32,
+    shape: (u32, u32),
     pitch: u32,
     uploads: Vec<(ID3D12Resource, *mut u8)>,
     card: ID3D12Resource,
@@ -214,8 +256,9 @@ struct Buffers {
 unsafe impl Send for Buffers {}
 
 impl Buffers {
-    fn new(host: &Host, format: DXGI_FORMAT, scale: u32) -> Option<Buffers> {
-        let (width, height) = size(scale);
+    fn new(host: &Host, format: DXGI_FORMAT, scale: u32, shape: (u32, u32)) -> Option<Buffers> {
+        let width = (shape.0 * CELL.0 + 2 * RIM) * scale;
+        let height = (shape.1 * CELL.1 + 2 * RIM) * scale;
         let pitch = (width * colours(format)?[0].len() as u32).next_multiple_of(256);
         let bytes = u64::from(pitch) * u64::from(height);
         let uploads = (0..UPLOADS).map(|_| host.upload_buffer(bytes)).collect::<Option<Vec<_>>>()?;
@@ -240,16 +283,69 @@ impl Buffers {
                 .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut card)
                 .ok()?;
         }
-        Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false })
+        Some(Buffers { format, scale, shape, pitch, uploads, card: card?, turn: 0, fresh: false })
     }
 
     fn write(&mut self, lines: &[String]) {
         let Some(colours) = colours(self.format) else { return };
-        let picture = painted(lines, self.scale, colours, self.pitch as usize);
+        let picture = painted(lines, self.scale, self.shape, colours, self.pitch as usize);
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read a second or more ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
         self.fresh = true;
+    }
+}
+
+/// Copies a box onto `back` at `(x, y)` of a picture of `size`.
+fn place(
+    list: &HostList,
+    back: &ID3D12Resource,
+    buffers: &mut Buffers,
+    format: DXGI_FORMAT,
+    (width, height): (u32, u32),
+    (x, y): (u32, u32),
+) {
+    let w = (buffers.shape.0 * CELL.0 + 2 * RIM) * buffers.scale;
+    let h = (buffers.shape.1 * CELL.1 + 2 * RIM) * buffers.scale;
+    let list = &list.list;
+    // SAFETY: an open list and live resources; the box lies within both.
+    unsafe {
+        if std::mem::take(&mut buffers.fresh) {
+            list.CopyResource(&buffers.card, &buffers.uploads[buffers.turn].0);
+            list.ResourceBarrier(&[
+                transition(&buffers.card, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            ]);
+        }
+        let from = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::transmute_copy(&buffers.card),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: 0,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                        Format: format,
+                        Width: w,
+                        Height: h,
+                        Depth: 1,
+                        RowPitch: buffers.pitch,
+                    },
+                },
+            },
+        };
+        let to = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::transmute_copy(back),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        let part = D3D12_BOX {
+            left: 0,
+            top: 0,
+            front: 0,
+            right: w.min(width.saturating_sub(x)),
+            bottom: h.min(height.saturating_sub(y)),
+            back: 1,
+        };
+        list.CopyTextureRegion(&to, x, y, 0, &from, Some(&part));
     }
 }
 
@@ -266,6 +362,8 @@ pub(super) struct Panel {
     changed: bool,
     buffers: Option<Buffers>,
     failed: bool,
+    /// The picture's size, as the last draw had it.
+    output: (u32, u32),
 }
 
 impl Panel {
@@ -282,12 +380,16 @@ impl Panel {
             changed: false,
             buffers: None,
             failed: false,
+            output: (0, 0),
         }
     }
 
     /// A frame was presented; `line`: the counters go back to 0 right behind
     /// this call. (Not shown it asks for the key's state and no more.)
     pub(super) fn frame(&mut self, line: bool) {
+        if let Some(kind) = flush_pressed() {
+            crate::resource::ask_flush(kind);
+        }
         if pressed() {
             shown().fetch_xor(true, Ordering::Relaxed);
         }
@@ -313,8 +415,7 @@ impl Panel {
         let counters = Counters::now();
         let c = counters.since(self.before, frames);
         self.before = counters;
-        let cost = self.cost.as_secs_f64() * 1e6 / frames;
-        self.lines = text(&c, elapsed.as_secs_f64() * 1e3 / frames, self.worst, cost, host);
+        self.lines = text(&c, elapsed.as_secs_f64() * 1e3 / frames, self.worst, self.output, host);
         self.changed = true;
         (self.since, self.frames, self.worst) = (now, 0, 0.0);
         self.cost = now.elapsed();
@@ -334,6 +435,7 @@ impl Panel {
             return;
         }
         let began = Instant::now();
+        self.output = (width, height);
         // Not the title's: the frame recorder leaves it out.
         #[cfg(feature = "diagnostics")]
         let _ours = crate::replay::record::unrecorded();
@@ -341,7 +443,7 @@ impl Panel {
         if self.buffers.as_ref().is_none_or(|b| (b.format, b.scale) != (format, scale)) {
             // (What the card may still read stays: a picture's size changes once or twice in a run.)
             std::mem::forget(self.buffers.take());
-            self.buffers = Buffers::new(host, format, scale);
+            self.buffers = Buffers::new(host, format, scale, (COLUMNS, LINES));
             self.failed = self.buffers.is_none();
             self.changed = true;
         }
@@ -349,50 +451,269 @@ impl Panel {
         if std::mem::take(&mut self.changed) {
             buffers.write(&self.lines);
         }
-        let (w, h) = size(scale);
-        let list = &list.list;
-        // SAFETY: an open list and live resources; the box lies within both.
-        unsafe {
-            if std::mem::take(&mut buffers.fresh) {
-                list.CopyResource(&buffers.card, &buffers.uploads[buffers.turn].0);
-                list.ResourceBarrier(&[transition(
-                    &buffers.card,
-                    D3D12_RESOURCE_STATE_COPY_DEST,
-                    D3D12_RESOURCE_STATE_COPY_SOURCE,
-                )]);
-            }
-            let from = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::transmute_copy(&buffers.card),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                        Offset: 0,
-                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                            Format: format,
-                            Width: w,
-                            Height: h,
-                            Depth: 1,
-                            RowPitch: buffers.pitch,
-                        },
-                    },
-                },
-            };
-            let to = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::transmute_copy(back),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
-            };
-            let part = D3D12_BOX {
-                left: 0,
-                top: 0,
-                front: 0,
-                right: w.min(width),
-                bottom: h.min(height),
-                back: 1,
-            };
-            list.CopyTextureRegion(&to, 0, 0, 0, &from, Some(&part));
-        }
+        place(list, back, buffers, format, (width, height), (0, 0));
         self.cost += began.elapsed();
+    }
+}
+
+/// Whether the performance explainer is shown (`VICTORY_ADVISOR=1`; the F1
+/// item and F2 change it).
+pub(super) fn advisor_shown() -> &'static AtomicBool {
+    static SHOWN: OnceLock<AtomicBool> = OnceLock::new();
+    SHOWN.get_or_init(|| AtomicBool::new(crate::switch::on("VICTORY_ADVISOR")))
+}
+
+/// The explainer's box: what holds the frame rate back, and what helps.
+const ADVISOR: (u32, u32) = (68, 9);
+/// The lines [`advice`] may fill; the last two are the first start's.
+const ADVICE_LINES: usize = 7;
+
+/// F2 was pressed since the last call, with one of our windows in front.
+fn f2_pressed() -> bool {
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    // SAFETY: a plain query.
+    let down = unsafe { GetAsyncKeyState(i32::from(VK_F2)) } < 0;
+    if DOWN.swap(down, Ordering::Relaxed) || !down {
+        return false;
+    }
+    let mut process = 0;
+    // SAFETY: plain queries; room for the answer.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    process == std::process::id()
+}
+
+/// How long the explainer is shown on the first start of a build, whether asked for.
+const FIRST_START_FOR: Duration = Duration::from_secs(60);
+/// What it says then, below the advice.
+const FIRST_START: [&str; 2] = [
+    "SHOWN FOR 1 MINUTE ON THE FIRST START OF A NEW BUILD, TO SAY WHAT",
+    "THE GAME IS DOING. KEEP IT ON: F2, OR F1 > WHAT LIMITS FPS (F2)",
+];
+
+/// Whether this is the first start of this build here: its mark
+/// (`%LOCALAPPDATA%\victory\advisor-shown\<build>`) is written now, so the next start is not.
+/// `VICTORY_ADVISOR_FIRST=0`: never shown by itself.
+fn first_start_of_build() -> bool {
+    if std::env::var_os("VICTORY_ADVISOR_FIRST").is_some_and(|v| v == "0") {
+        return false;
+    }
+    let Some(home) = std::env::var_os("LOCALAPPDATA") else { return false };
+    let build: String = env!("VICTORY_BUILD")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect();
+    let mark = std::path::Path::new(&home).join("victory").join("advisor-shown").join(build);
+    if mark.exists() {
+        return false;
+    }
+    let _ = std::fs::create_dir_all(mark.parent().unwrap_or(&mark));
+    let _ = std::fs::write(&mark, "the performance explainer was shown on this build's first start\r\n");
+    true
+}
+
+/// What a half second of play said, for [`advice`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sample {
+    fps: f64,
+    ms: f64,
+    gpu_ms: f64,
+    wait_ms: f64,
+    making: u64,
+    dropped: f64,
+    vram: f64,
+    budget: f64,
+    cap: f64,
+    rays: bool,
+    dlss: Option<&'static str>,
+    framegen: u32,
+}
+
+/// The explainer's lines for `s`: a headline, then each cause with what helps.
+fn advice(s: &Sample) -> Vec<String> {
+    let mut out = vec![format!("{:.0} FPS  ({:.1} MS PER FRAME)", s.fps, s.ms)];
+    let mut add = |what: String, help: &str| {
+        if out.len() + 2 <= ADVICE_LINES {
+            out.push(what);
+            out.push(format!("  TRY: {help}"));
+        }
+    };
+    let capped = s.cap > 0.0 && s.fps >= s.cap * 0.95;
+    let gpu = s.gpu_ms >= s.ms * 0.85 || s.wait_ms >= s.ms * 0.25;
+    let gpu_help = if s.rays {
+        "TURN OFF RAY TRACING IN F1, OR PICK A LOWER DLSS MODE"
+    } else if matches!(s.dlss, Some("quality" | "dlaa") | None) {
+        "SET DLSS TO BALANCED OR PERFORMANCE IN F1"
+    } else if s.framegen < 2 {
+        "TURN ON FRAME GENERATION IN F1"
+    } else {
+        "PICK A LOWER DLSS MODE OR A SMALLER RESOLUTION"
+    };
+    let gpu_line = |lead: &str| format!("{lead}: YOUR GPU IS FULLY BUSY ({:.0} OF EVERY {:.0} MS)", s.gpu_ms, s.ms);
+    if s.making > 0 {
+        add(
+            format!("LIMIT: {} SHADERS STILL COMPILING (STUTTER, MISSING OBJECTS)", s.making),
+            "WAIT, IT CLEARS BY ITSELF. RUN THE PRELOAD BEFORE PLAYING",
+        );
+        if gpu {
+            add(gpu_line("ALSO"), gpu_help);
+        }
+    } else if capped {
+        add(format!("LIMIT: THE FRAME RATE CAP ({:.0} FPS)", s.cap), "RAISE FRAME RATE CAP IN F1");
+    } else if gpu {
+        add(gpu_line("LIMIT"), gpu_help);
+    } else {
+        let help = if s.framegen < 2 {
+            "TURN ON FRAME GENERATION IN F1. LOWER GRAPHICS WILL NOT HELP"
+        } else {
+            "CLOSE BACKGROUND APPS. LOWER GRAPHICS WILL NOT HELP"
+        };
+        let idle = (s.ms - s.gpu_ms).max(0.0);
+        add(format!("LIMIT: YOUR CPU (THE GPU WAITS {idle:.0} OF EVERY {:.0} MS)", s.ms), help);
+    }
+    if s.budget > 0.0 && s.vram >= s.budget * 0.97 {
+        add(
+            format!("ALSO: VIDEO MEMORY IS FULL ({:.1} OF {:.1} GB)", s.vram, s.budget),
+            "A LOWER DLSS MODE, OR CLOSE APPS THAT USE THE GPU",
+        );
+    }
+    if s.making == 0 && s.dropped >= 1.0 {
+        add(
+            format!("NOTE: {:.0} DRAWS SKIPPED, THEIR SHADERS CANNOT BE CONVERTED YET", s.dropped),
+            "NOTHING ON YOUR SIDE. A LATER BUILD FIXES THESE",
+        );
+    }
+    out
+}
+
+/// The explainer at the top in the middle: what limits the frame rate and what helps,
+/// made again twice a second from the stats panel's counters.
+pub(super) struct Advisor {
+    since: Instant,
+    frames: u32,
+    before: Counters,
+    lines: Vec<String>,
+    changed: bool,
+    buffers: Option<Buffers>,
+    failed: bool,
+    /// The first start of this build: shown for [`FIRST_START_FOR`] from when first drawn.
+    first: bool,
+    first_since: Option<Instant>,
+}
+
+impl Advisor {
+    fn on(&self) -> bool {
+        advisor_shown().load(Ordering::Relaxed) || self.first
+    }
+
+    pub(super) fn new() -> Advisor {
+        Advisor {
+            since: Instant::now(),
+            frames: 0,
+            before: Counters::default(),
+            lines: Vec::new(),
+            changed: false,
+            buffers: None,
+            failed: false,
+            first: first_start_of_build(),
+            first_since: None,
+        }
+    }
+
+    /// A frame was presented.
+    pub(super) fn frame(&mut self) {
+        if f2_pressed() {
+            let on = !self.on();
+            advisor_shown().store(on, Ordering::Relaxed);
+            self.first = false;
+            self.changed = true;
+        }
+        if self.first_since.is_some_and(|at| at.elapsed() >= FIRST_START_FOR) {
+            self.first = false;
+            self.changed = true;
+        }
+        if !self.on() {
+            self.frames = 0;
+            return;
+        }
+        let now = Instant::now();
+        if self.frames == 0 {
+            (self.since, self.before) = (now, Counters::now());
+        }
+        self.frames += 1;
+        let elapsed = now - self.since;
+        if elapsed < EVERY || self.frames < 2 {
+            return;
+        }
+        let Some(host) = super::host() else { return };
+        let frames = f64::from(self.frames - 1);
+        let counters = Counters::now();
+        let c = counters.since(self.before, frames);
+        self.before = counters;
+        let ms = elapsed.as_secs_f64() * 1e3 / frames;
+        let [budget, used, _, _] = host.video_memory().unwrap_or_default();
+        let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+        let dlss = crate::streamline::upscaled_lately().map(|(mode, ..)| mode);
+        let dlss = dlss.and_then(|m| {
+            ["quality", "balanced", "performance", "ultraperformance", "dlaa"]
+                .into_iter()
+                .find(|k| m.eq_ignore_ascii_case(k))
+        });
+        let cap = std::env::var("VICTORY_MENU_FPS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|&c| c < 1000.0);
+        let sample = Sample {
+            fps: 1e3 / ms.max(0.001),
+            ms,
+            gpu_ms: ms - (c[1] / 1e3).min(ms),
+            wait_ms: c[3] / 1e3,
+            making: crate::pipeline::making(),
+            dropped: c[8],
+            vram: gb(used),
+            budget: gb(budget),
+            cap: cap.unwrap_or(0.0),
+            rays: std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1"),
+            dlss,
+            framegen: crate::streamline::shown_per_frame(),
+        };
+        self.lines = advice(&sample);
+        self.changed = true;
+        (self.since, self.frames) = (now, 1);
+    }
+
+    /// Records the copy of the box onto `back`, at the top in the middle.
+    pub(super) fn draw(
+        &mut self,
+        host: &Host,
+        list: &HostList,
+        back: &ID3D12Resource,
+        (width, height): (u32, u32),
+        format: DXGI_FORMAT,
+    ) {
+        if !self.on() || self.lines.is_empty() || self.failed {
+            return;
+        }
+        if self.first && self.first_since.is_none() {
+            self.first_since = Some(Instant::now());
+        }
+        #[cfg(feature = "diagnostics")]
+        let _ours = crate::replay::record::unrecorded();
+        let scale = scale(height);
+        if self.buffers.as_ref().is_none_or(|b| (b.format, b.scale) != (format, scale)) {
+            std::mem::forget(self.buffers.take());
+            self.buffers = Buffers::new(host, format, scale, ADVISOR);
+            self.failed = self.buffers.is_none();
+            self.changed = true;
+        }
+        let Some(buffers) = &mut self.buffers else { return };
+        if std::mem::take(&mut self.changed) {
+            let mut lines = self.lines.clone();
+            lines.resize(ADVICE_LINES, String::new());
+            if self.first && !advisor_shown().load(Ordering::Relaxed) {
+                lines.extend(FIRST_START.map(str::to_owned));
+            }
+            lines.resize(ADVISOR.1 as usize, String::new());
+            buffers.write(&lines);
+        }
+        let w = (ADVISOR.0 * CELL.0 + 2 * RIM) * scale;
+        place(list, back, buffers, format, (width, height), (width.saturating_sub(w) / 2, 0));
     }
 }
 
@@ -422,6 +743,15 @@ mod tests {
         assert!(generated(999.9, 6).len() <= COLUMNS as usize);
     }
 
+    /// The upscaling line names DLSS's mode and preset, and fits the box.
+    #[test]
+    fn the_upscaler_is_told() {
+        assert_eq!(upscaler(Some(("quality", Some('K')))), "DLSS QUALITY  PRESET K");
+        assert_eq!(upscaler(Some(("ultra performance", None))), "DLSS ULTRA PERFORMANCE");
+        assert_eq!(upscaler(None), "DLSS OFF  THE TITLE UPSCALES");
+        assert!(upscaler(Some(("ultra performance", Some('M')))).len() <= COLUMNS as usize);
+    }
+
     #[test]
     fn a_box_is_painted() {
         let lines = vec!["I".to_owned(), " i".to_owned()];
@@ -429,7 +759,7 @@ mod tests {
             let (width, height) = size(scale);
             let pitch = (width * 4).next_multiple_of(256) as usize;
             let colours = colours(DXGI_FORMAT_R10G10B10A2_UNORM).unwrap();
-            let picture = painted(&lines, scale, colours, pitch);
+            let picture = painted(&lines, scale, (COLUMNS, LINES), colours, pitch);
             assert_eq!(picture.len(), pitch * height as usize);
             let at = |x: u32, y: u32| &picture[y as usize * pitch + x as usize * 4..][..4];
             // The rim is black, the first letter's top row lit in its middle.
@@ -451,5 +781,39 @@ mod tests {
         (a.0[1], b.0[1]) = (50, 20);
         let c = b.since(a, 10.0);
         assert_eq!((c[0], c[1]), (2.0, 2.0));
+    }
+
+    #[test]
+    fn the_advisor_names_what_limits_the_frame_rate() {
+        let base = Sample {
+            fps: 20.0,
+            ms: 50.0,
+            gpu_ms: 46.0,
+            wait_ms: 1.0,
+            budget: 10.0,
+            vram: 6.0,
+            rays: true,
+            dlss: Some("quality"),
+            ..Sample::default()
+        };
+        let lines = advice(&base);
+        assert!(lines[1].starts_with("LIMIT: YOUR GPU"), "{lines:?}");
+        assert!(lines[2].contains("TURN OFF RAY TRACING"), "{lines:?}");
+        let cpu = advice(&Sample { gpu_ms: 20.0, ..base });
+        assert!(cpu[1].starts_with("LIMIT: YOUR CPU") && cpu[1].contains("WAITS 30"), "{cpu:?}");
+        let busy = advice(&Sample { making: 40, dropped: 12.0, vram: 10.0, ..base });
+        assert!(busy[1].starts_with("LIMIT: 40 SHADERS") && busy[3].starts_with("ALSO: YOUR GPU") && busy[5].starts_with("ALSO: VIDEO MEMORY"), "{busy:?}");
+        assert_eq!(busy.len(), ADVICE_LINES);
+        let skipped = advice(&Sample { dropped: 47.0, ..base });
+        assert!(skipped[3].starts_with("NOTE: 47 DRAWS SKIPPED"), "{skipped:?}");
+        let capped = advice(&Sample { fps: 60.0, ms: 16.7, cap: 60.0, ..base });
+        assert!(capped[1].contains("CAP"), "{capped:?}");
+        let compiling = advice(&Sample { making: 247, gpu_ms: 39.0, ..base });
+        assert!(compiling[1].starts_with("LIMIT: 247 SHADERS") && !compiling.iter().any(|l| l.contains("CPU")), "{compiling:?}");
+        let first = FIRST_START.map(str::to_owned);
+        for line in lines.iter().chain(&cpu).chain(&busy).chain(&skipped).chain(&capped).chain(&compiling).chain(&first) {
+            assert!(line.len() <= ADVISOR.0 as usize, "{line}");
+            assert!(line.bytes().all(|b| b == b' ' || glyph(b) != glyph(b'~')), "{line}");
+        }
     }
 }

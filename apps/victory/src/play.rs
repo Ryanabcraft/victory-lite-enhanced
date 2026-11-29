@@ -40,7 +40,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_CARD_REHASH_RUNS", "1"),
     ("VICTORY_JOIN_COPIES", "1"),
     ("VICTORY_CARD_STEPS", "2"),
-    ("VICTORY_CARD_AWAKE", "1"),
+    // Not VICTORY_CARD_AWAKE (a compute job kept running between the submissions): measured in
+    // the game it was slower, 17.4 frames a second against 19.0 on an RTX 4070 Ti SUPER, and it
+    // held a menu back (#771). `--set VICTORY_CARD_AWAKE=1` turns it on.
     ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
     ("VICTORY_INDIRECT_WINDOW", "1"),
     ("VICTORY_INDIRECT_BATCH", "2"),
@@ -59,8 +61,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_TEXTURE_POOL", "1"),
     ("VICTORY_RIPE_BLOCKS", "0"),
     ("VICTORY_TEXTURE_NO_WAIT", "1"),
-    ("VICTORY_TEXTURE_CATCHUP", "0"),
-    ("VICTORY_TEXTURE_STAGE_MS", "16"),
+    ("VICTORY_TEXTURE_CATCHUP", "1"),
+    ("VICTORY_TEXTURE_STAGE_MS", "24"),
     ("VICTORY_LEVELS_ON_DEMAND", "0"),
     ("VICTORY_PRELUDE_UPLOADS", "1"),
     ("VICTORY_SHOW_NEW_LATER", "1"),
@@ -76,7 +78,14 @@ const SETTINGS: &[(&str, &str)] = &[
     // Light without the title's ray tracing
     ("VICTORY_AMBIENT", "0.8"),
     ("VICTORY_AMBIENT_AIR", "1.5"),
-    ("VICTORY_AMBIENT_SPECULAR", "1"),
+    // (VICTORY_AMBIENT_SPECULAR off: its stand-in reflections took garbage colours, whole
+    // vehicles green or purple, 2026-11-28; F1 REFLECTION ESTIMATE turns it on)
+    // Rays miss every node while the structure builder is off (no garbage
+    // light from unbuilt structures: purple/magenta plants)
+    ("VICTORY_BVH_MISS", "1"),
+    // NaN and infinity in written colours become 0 (no black blobs spread
+    // by blur and the temporal upscaler)
+    ("VICTORY_NAN_SCRUB", "1"),
     // Pixel programs keep the console's early depth test
     ("VICTORY_EARLY_DEPTH", "1"),
     // Left out: the decal heap's defragmentation and the heat-haze pass
