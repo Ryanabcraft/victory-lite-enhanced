@@ -1408,7 +1408,12 @@ impl TextureQueue {
             } else if w.looks > 0 {
                 c[2] += 1;
             }
-            if w.due <= frame {
+            // A slot held back for lack of card memory can still be
+            // sampled on screen: serve it now instead of waiting for its due.
+            let sampled_wake = w.due > frame
+                && self.held.get(&index) == Some(&w.write)
+                && crate::sampled::sampled_lately(index, 24) == Some(true);
+            if w.due <= frame || sampled_wake {
                 c[1] += 1;
                 if !again {
                     c[4] = c[4].max(frame.saturating_sub(w.written));
@@ -1472,6 +1477,26 @@ impl Due {
         fresh.sort_unstable_by(|a, b| b.2.cmp(&a.2));
         let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write, _)| (index, write)).collect();
         let mut known: Vec<Option<Checked>> = again.iter().map(|a| a.3).collect();
+        // With sampled marks on, a shader may be reading a slot on screen
+        // although its write is old: serve those before the rest of the
+        // backlog (whose newest and oldest writes are taken in turns below).
+        if order.len() < max && !fresh.is_empty() {
+            let mut hot = Vec::new();
+            fresh.retain(|&(_, index, write)| {
+                if crate::sampled::sampled_lately(index, 60) == Some(true) {
+                    hot.push((index, write));
+                    false
+                } else {
+                    true
+                }
+            });
+            if !hot.is_empty() {
+                hot.sort_unstable_by_key(|e| std::cmp::Reverse(e.1));
+                for item in hot.into_iter().take(max - order.len()) {
+                    order.push(item);
+                }
+            }
+        }
         let (mut new, mut old) = (0, fresh.len());
         while new < old && order.len() < max {
             order.push((fresh[new].1, fresh[new].2));

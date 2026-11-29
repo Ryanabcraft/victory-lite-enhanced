@@ -2831,6 +2831,17 @@ pub(crate) fn late_free_present() -> bool {
     late_stage() > 2
 }
 
+/// The sweep goes on with flights in the air (`VICTORY_SWEEP_AHEAD=1`; off
+/// by default): no settle every second and a half to make a moment with
+/// nothing in the air for it. Each part of the sweep lets go only of what
+/// no list holds, and `retire` waits for the submissions running. The
+/// settle stays with `VICTORY_UPCOPY_CHECK=1`, whose look needs the card at
+/// rest.
+fn sweep_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_AHEAD").is_some_and(|v| v == "1"))
+}
+
 /// The relay's first stage (`VICTORY_RELAY=1`; off by default; it turns
 /// [`late`] on at stage 3 unless `VICTORY_LATE_WAIT` says another stage,
 /// and is off with it, in the timing run and with kept snapshots).
@@ -6018,6 +6029,14 @@ impl Host {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
+            sweep();
+            SWEPT.store(now_ms(), Ordering::Relaxed);
+        } else if late_free_present()
+            && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500
+            && sweep_ahead()
+            && !upcheck::on()
+        {
+            // The sweep takes only what no flight holds; no settle needed.
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
@@ -9620,6 +9639,7 @@ impl Meter {
 
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
+        crate::pipeline::presented();
         #[cfg(feature = "diagnostics")]
         tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
         #[cfg(feature = "diagnostics")]
@@ -10621,9 +10641,17 @@ impl Host {
 
     /// A buffer in system memory that the CPU maps (write-back, so reading
     /// it is fast too) and shaders read and write: for host copies of title
-    /// memory that shaders write, which upload memory cannot be. Starts in
-    /// the common state (buffers move out of it implicitly).
+    /// memory that shaders write, which upload memory cannot be. One made
+    /// ahead is used when it is of that size.
     pub(crate) fn shared_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        if size == crate::ahead::SIZE && let Some(made) = crate::ahead::shared() {
+            return Some(made);
+        }
+        self.shared_buffer_now(size)
+    }
+
+    /// [`Self::shared_buffer`], made now.
+    pub(crate) fn shared_buffer_now(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         MADE[2].fetch_add(1, Ordering::Relaxed);
         MADE[3].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
@@ -10765,8 +10793,17 @@ impl Host {
     }
 
     /// A device-local buffer shaders may write (unordered access) and indirect
-    /// execution may read, starting in the common state.
+    /// execution may read, starting in the common state. One made ahead is
+    /// used when it is of that size and the title's buffers have such a side.
     pub(crate) fn uav_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        if size == crate::ahead::SIZE && let Some(made) = crate::ahead::card_if_ready() {
+            return Some(made);
+        }
+        self.uav_buffer_now(size)
+    }
+
+    /// [`Self::uav_buffer`], made now.
+    pub(crate) fn uav_buffer_now(&self, size: u64) -> Option<ID3D12Resource> {
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {

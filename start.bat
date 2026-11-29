@@ -166,6 +166,12 @@ rem VICTORY_AMBIENT_SPECULAR off: its stand-in reflections took garbage colours 
 set "VICTORY_EARLY_DEPTH=1"
 set "VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298"
 set "VICTORY_PIPELINE_BOOK=1"
+rem 12 makers at normal priority, no slow limit: finish the cold library before the world.
+set "VICTORY_PIPELINE_WORKERS=12"
+set "VICTORY_PIPELINE_LOWEST=0"
+set "VICTORY_PIPELINE_SLOW=0"
+rem Buffers of 64 KiB made ahead: 512 (not the upstream 4096) on 8 GB of VRAM.
+set "VICTORY_BUFFERS_AHEAD=512"
 set "VICTORY_TEXSPK_PASS_MS=8"
 set "VICTORY_PASSES_HOT=1"
 set "VICTORY_SLOT_EVICT=1"
