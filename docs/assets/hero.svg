@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Silhueta de palmeiras e skyline sob um pôr do sol">
+  <defs>
+    <radialGradient id="sol" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe6bd" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#ffb37c" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ff4d94" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bruma" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff4d94" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffb37c" stop-opacity="0.28"/>
+    </linearGradient>
+    <g id="palmeira">
+      <path d="M0 0 C -8 120 6 240 -4 370" stroke="#160a24" stroke-width="14" fill="none" stroke-linecap="round"/>
+      <g fill="#160a24">
+        <path d="M0 0 C -70 -40 -140 -30 -190 20 C -120 -8 -60 -2 0 0 Z"/>
+        <path d="M0 0 C -60 -70 -120 -90 -160 -70 C -100 -55 -45 -25 0 0 Z"/>
+        <path d="M0 0 C 10 -80 50 -120 100 -130 C 55 -95 25 -45 0 0 Z"/>
+        <path d="M0 0 C 70 -50 140 -40 190 10 C 120 -12 60 -4 0 0 Z"/>
+        <path d="M0 0 C 50 20 90 60 110 110 C 70 70 30 35 0 0 Z"/>
+        <path d="M0 0 C -55 15 -95 55 -115 105 C -70 65 -30 30 0 0 Z"/>
+      </g>
+    </g>
+  </defs>
+
+  <!-- Sol e bruma -->
+  <circle cx="1120" cy="470" r="260" fill="url(#sol)"/>
+  <circle cx="1120" cy="470" r="92" fill="#ffd9a0" opacity="0.55"/>
+  <g fill="#ffe6bd" opacity="0.18">
+    <ellipse cx="700" cy="250" rx="240" ry="10"/>
+    <ellipse cx="1180" cy="330" rx="300" ry="9"/>
+    <ellipse cx="430" cy="390" rx="180" ry="7"/>
+  </g>
+  <rect x="0" y="430" width="1600" height="370" fill="url(#bruma)"/>
+
+  <!-- Skyline -->
+  <g fill="#1a0c2b">
+    <path d="M0 800 L0 640 L70 640 L70 590 L140 590 L140 660 L210 660 L210 530 L285 530 L285 600 L360 600 L360 570 L430 570 L430 640 L500 640 L500 500 L580 500 L580 590 L650 590 L650 550 L720 550 L720 620 L800 620 L800 480 L880 480 L880 560 L950 560 L950 600 L1020 600 L1020 520 L1100 520 L1100 580 L1170 580 L1170 540 L1240 540 L1240 630 L1320 630 L1320 570 L1400 570 L1400 610 L1470 610 L1470 550 L1540 550 L1540 640 L1600 640 L1600 800 Z"/>
+    <rect x="800" y="440" width="4" height="40"/>
+    <rect x="500" y="460" width="4" height="40"/>
+    <rect x="1100" y="490" width="4" height="30"/>
+  </g>
+
+  <!-- Janelas acesas -->
+  <g fill="#ffb37c" opacity="0.5">
+    <rect x="222" y="548" width="8" height="12"/><rect x="246" y="548" width="8" height="12"/>
+    <rect x="512" y="520" width="8" height="12"/><rect x="540" y="520" width="8" height="12"/>
+    <rect x="812" y="502" width="8" height="12"/><rect x="844" y="502" width="8" height="12"/>
+    <rect x="1032" y="540" width="8" height="12"/><rect x="1060" y="540" width="8" height="12"/>
+    <rect x="1352" y="590" width="8" height="12"/><rect x="1380" y="590" width="8" height="12"/>
+  </g>
+  <g fill="#ff4d94" opacity="0.35">
+    <rect x="82" y="608" width="8" height="12"/><rect x="300" y="616" width="8" height="12"/>
+    <rect x="668" y="568" width="8" height="12"/><rect x="930" y="580" width="8" height="12"/>
+    <rect x="1186" y="560" width="8" height="12"/><rect x="1490" y="572" width="8" height="12"/>
+  </g>
+
+  <!-- Palmeiras em silhueta -->
+  <use href="#palmeira" transform="translate(150 425) scale(0.92)"/>
+  <use href="#palmeira" transform="translate(1490 400) scale(-1.05 1.05)"/>
+  <use href="#palmeira" transform="translate(1310 480) scale(0.66)"/>
+  <use href="#palmeira" transform="translate(330 500) scale(-0.6 0.6)"/>
+</svg>
