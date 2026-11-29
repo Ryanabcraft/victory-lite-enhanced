@@ -69,8 +69,13 @@ if not "!GPU:Radeon=!"=="!GPU!" set "FAMILY=amd"
 if not "!GPU:Arc=!"=="!GPU!" set "FAMILY=intel"
 
 rem ---- 2b. Detecta a VRAM (MB) e escolhe o DLSS --------------------------------
+rem O AdapterRAM do Windows trava em 4095 MB acima de 4 GB; o script pega a
+rem maior resposta entre nvidia-smi, registro (64-bit) e AdapterRAM sem o cap.
 set "VRAMMB=0"
-for /f %%v in ('powershell -NoProfile -Command "$v=0; foreach($d in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Video' -ErrorAction SilentlyContinue){ $x=(Get-ItemProperty ($d.PSPath + '\0000') -Name HardwareInformation.qwMemorySize -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'; if($x -gt $v){$v=$x} }; if($v -gt 0){[math]::Round($v/1MB)}else{0}" 2^>nul') do set "VRAMMB=%%v"
+if exist "%REPO%scripts\detect-vram.ps1" (
+  for /f %%v in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO%scripts\detect-vram.ps1" 2^>nul') do set "VRAMMB=%%v"
+)
+if "!VRAMMB!"=="0" for /f %%v in ('powershell -NoProfile -Command "$v=0; foreach($d in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Video' -ErrorAction SilentlyContinue){ $x=(Get-ItemProperty ($d.PSPath + '\0000') -Name HardwareInformation.qwMemorySize -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'; if($x -gt $v){$v=$x} }; if($v -gt 0){[math]::Round($v/1MB)}else{0}" 2^>nul') do set "VRAMMB=%%v"
 if "!VRAMMB!"=="0" echo VRAM  :  desconhecida
 if not "!VRAMMB!"=="0" echo VRAM  :  !VRAMMB! MB
 set "DLSSMODE=quality"
