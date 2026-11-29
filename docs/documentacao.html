@@ -10,7 +10,7 @@
 <body data-page="documentacao">
   <nav class="site-nav">
     <a class="brand" href="index.html">
-      <img class="brand-mark" src="assets/vi.svg" alt="Monograma VI">
+      <img class="brand-mark" src="assets/vi.svg" alt="">
       <span>victory-lite-enhanced</span>
     </a>
     <div class="nav-links">
@@ -19,27 +19,29 @@
       <a href="documentacao.html" aria-current="page">Documentação</a>
       <a href="contribuidores.html">Contribuidores</a>
     </div>
+    <div class="nav-actions">
+      <a class="nav-action" href="https://github.com/Ryanabcraft/victory-lite-enhanced" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
   </nav>
 
   <header class="hero hero--small">
     <div class="hero-inner">
-      <img class="hero-mark" src="assets/vi.svg" alt="Monograma VI">
-      <p class="eyebrow">Arquivos do projeto</p>
       <h1 class="hero-title">Documentação</h1>
-      <p class="hero-sub">Escolha um documento abaixo para ler. O conteúdo vem direto do repositório e é atualizado automaticamente.</p>
+      <p class="hero-sub">Escolha um documento no índice. O conteúdo vem direto do repositório.</p>
     </div>
   </header>
 
-  <main class="section">
+  <main class="page-main docs-layout">
     <p class="status" data-live="status" hidden></p>
-    <h2 class="section-title">Documentos</h2>
-    <div class="doc-list" data-live="docs-list">Carregando lista…</div>
+    <div class="doc-index">
+      <h2 class="section-title">Documentos</h2>
+      <div class="doc-list" data-live="docs-list">Carregando lista…</div>
+    </div>
     <article class="doc-body" data-live="doc-body">Carregando documento…</article>
   </main>
 
   <footer class="footer">
-    <p>Dados sincronizados em <time data-live="updated">aguardando primeira sincronização</time>. Atualização automática a cada 10 minutos.</p>
-    <p>victory-lite-enhanced • Código aberto</p>
+    <p>victory-lite-enhanced · Dados sincronizados em <time data-live="updated">aguardando primeira sincronização</time>. <a href="index.html">Início</a> · <a href="instalar.html">Como instalar</a></p>
   </footer>
 
   <script type="module" src="assets/app.mjs"></script>

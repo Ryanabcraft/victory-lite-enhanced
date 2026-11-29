@@ -10,7 +10,7 @@
 <body data-page="home">
   <nav class="site-nav">
     <a class="brand" href="index.html">
-      <img class="brand-mark" src="assets/vi.svg" alt="Monograma VI">
+      <img class="brand-mark" src="assets/vi.svg" alt="">
       <span>victory-lite-enhanced</span>
     </a>
     <div class="nav-links">
@@ -19,67 +19,77 @@
       <a href="documentacao.html">Documentação</a>
       <a href="contribuidores.html">Contribuidores</a>
     </div>
+    <div class="nav-actions">
+      <a class="nav-action" href="https://github.com/Ryanabcraft/victory-lite-enhanced" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
   </nav>
 
   <header class="hero">
     <div class="hero-inner">
-      <img class="hero-mark" src="assets/vi.svg" alt="Monograma VI">
-      <p class="eyebrow">Projeto de código aberto</p>
-      <h1 class="hero-title">victory-lite-enhanced</h1>
-      <p class="hero-sub">Um jeito simples de rodar o jogo no Windows, com ajustes enxutos e um passo a passo direto. Tudo o que você precisa saber está aqui.</p>
+      <h1 class="hero-title"><span>victory-lite</span><span>enhanced</span></h1>
+      <p class="hero-sub">Rode o jogo no Windows com ajustes enxutos.</p>
       <div class="hero-actions">
-        <a class="btn" href="instalar.html">Como instalar</a>
-        <a class="btn-ghost" href="https://github.com/Ryanabcraft/victory-lite-enhanced" target="_blank" rel="noopener noreferrer">Ver no GitHub</a>
+        <a class="btn btn-primary" href="instalar.html">Como instalar</a>
+        <a class="btn btn-ghost" href="https://github.com/Ryanabcraft/victory-lite-enhanced" target="_blank" rel="noopener noreferrer">Ver no GitHub</a>
       </div>
     </div>
   </header>
+
+  <section class="preview" aria-label="Prévia da verificação do projeto">
+    <div class="mockup">
+      <div class="mockup-bar">
+        <span class="mockup-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="mockup-title">start.bat -check</span>
+        <span class="mockup-tag">prévia</span>
+      </div>
+      <div class="mockup-body">
+        <p><span class="prompt">PS&gt;</span> .\start.bat -check</p>
+        <p>GPU&nbsp;&nbsp;&nbsp;&nbsp;: <span class="value">&lt;detectada&gt;</span></p>
+        <p>VRAM&nbsp;&nbsp;&nbsp;: <span class="value">&lt;detectada&gt;</span></p>
+        <p>Memoria : <span class="value">&lt;detectada&gt;</span></p>
+        <p>Perfil&nbsp;&nbsp;: <span class="value">&lt;conforme a placa&gt;</span></p>
+        <p class="ok">Verificacao OK. Jogo nao foi aberto.</p>
+      </div>
+    </div>
+    <p class="preview-note">Prévia da verificação. Os valores aparecem quando você roda o comando na sua máquina.</p>
+  </section>
 
   <main>
     <p class="status" data-live="status" hidden></p>
 
     <div class="live">
-      <div class="stat"><b data-live="stars">—</b><span>Estrelas</span></div>
-      <div class="stat"><b data-live="pushed">—</b><span>Último envio</span></div>
-      <div class="stat"><b data-live="language">—</b><span>Linguagem</span></div>
+      <div class="stat"><span>Estrelas</span><b data-live="stars">—</b></div>
+      <div class="stat"><span>Último envio</span><b data-live="pushed">—</b></div>
+      <div class="stat"><span>Linguagem</span><b data-live="language">—</b></div>
     </div>
 
     <section class="section">
       <h2 class="section-title">O que é</h2>
-      <div class="grid">
-        <article class="card">
-          <h3>Código aberto</h3>
-          <p>Os fontes ficam no repositório. Qualquer pessoa pode ler, sugerir mudanças e contribuir.</p>
-        </article>
-        <article class="card">
-          <h3>Feito para PC modesto</h3>
-          <p>O foco é rodar com menos recursos, com opções claras e fáceis de ajustar.</p>
-        </article>
-        <article class="card">
-          <h3>Sem instalador</h3>
-          <p>Não há instalação automática: você segue o passo a passo e compila uma única vez.</p>
-        </article>
+      <div class="prose">
+        <p><strong>Código aberto.</strong> Os fontes ficam no repositório. Qualquer pessoa pode ler, sugerir mudanças e contribuir.</p>
+        <p><strong>Feito para PC modesto.</strong> O foco é rodar com menos recursos, com opções claras e fáceis de ajustar.</p>
+        <p><strong>Sem instalador.</strong> Não há instalação automática: você segue o passo a passo e compila uma única vez.</p>
       </div>
     </section>
 
     <section class="section">
       <h2 class="section-title">Requisitos</h2>
-      <div class="grid">
-        <article class="card"><h3>Sistema</h3><p>Windows 10 ou 11.</p></article>
-        <article class="card"><h3>Placa de vídeo</h3><p>NVIDIA RTX com driver atualizado.</p></article>
-        <article class="card"><h3>Memória</h3><p>32 GB de RAM.</p></article>
-        <article class="card"><h3>Armazenamento</h3><p>SSD com espaço livre.</p></article>
+      <div class="spec-list">
+        <div class="spec-row"><span>Sistema</span><b>Windows 10 ou 11</b></div>
+        <div class="spec-row"><span>Placa de vídeo</span><b>NVIDIA RTX com driver atualizado</b></div>
+        <div class="spec-row"><span>Memória</span><b>32 GB de RAM</b></div>
+        <div class="spec-row"><span>Armazenamento</span><b>SSD com espaço livre</b></div>
       </div>
     </section>
 
     <section class="section">
       <h2 class="section-title">Últimas mudanças</h2>
-      <div class="grid" data-live="commits">Carregando do GitHub…</div>
+      <div class="tracklist" data-live="commits">Carregando do GitHub…</div>
     </section>
   </main>
 
   <footer class="footer">
-    <p>Dados sincronizados em <time data-live="updated">aguardando primeira sincronização</time>. Atualização automática a cada 10 minutos.</p>
-    <p>victory-lite-enhanced • Código aberto</p>
+    <p>victory-lite-enhanced · Dados sincronizados em <time data-live="updated">aguardando primeira sincronização</time>. <a href="documentacao.html">Documentação</a> · <a href="contribuidores.html">Contribuidores</a></p>
   </footer>
 
   <script type="module" src="assets/app.mjs"></script>
