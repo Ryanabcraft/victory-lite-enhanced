@@ -140,6 +140,8 @@ set "VICTORY_MNK=1"
 set "VICTORY_MNK_BINDINGS=%REPO%bindings.ini"
 set "VICTORY_THIN=1"
 set "VICTORY_JOIN_PARTS=8"
+rem Evita reescritas de titulo ja presentes na imagem carregada.
+set "VICTORY_WRITE_SITES=%REPO%scripts\victory-write-sites.txt"
 set "VICTORY_RELAY=2"
 set "VICTORY_RELAY_COPY=1"
 set "VICTORY_WIDE_BACK=1"
